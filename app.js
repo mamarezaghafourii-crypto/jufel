@@ -4,10 +4,16 @@
 (function () {
   'use strict';
 
+  const { unitWord, priceFor, stemsOf, calculateTotals } = window.JufelPricing;
+  const market = window.JufelMarket;
+  const previewFeed = window.JUFEL_PREVIEW_FEED;
+  const marketInterval = 5 * 60 * 1000;
+
   // ---------- ذخیره‌سازی محلی ----------
-  const KEY = 'golbook.';
+  const KEY = previewFeed ? 'golbook-preview.' : 'golbook.';
   const store = {
     get(k, d) { try { const v = localStorage.getItem(KEY + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    remove(k) { try { localStorage.removeItem(KEY + k); } catch { /* Storage is unavailable. */ } },
     set(k, v) {
       try { localStorage.setItem(KEY + k, JSON.stringify(v)); return true; }
       catch { toast('حافظه‌ی برنامه پر شده؛ چند عکس گل را حذف کن'); return false; }
@@ -40,10 +46,6 @@
     if (days === 1) return 'دیروز';
     if (days < 30) return faD(days) + ' روز پیش';
     return jDate(iso);
-  }
-  function roundPrice(n) {
-    const r = Number(settings.round) || 0;
-    return r ? Math.ceil(n / r) * r : Math.round(n);
   }
 
   // ---------- آیکن‌ها ----------
@@ -88,16 +90,19 @@
     return f.mine ? window.customSVG(f.color) : window.flowerSVG(f);
   }
   const priceOf = (id) => prices[id] || null;
-  // قیمت هر گل می‌تواند برای «شاخه» یا «بسته» ثبت شده باشد؛ اینجا به واحد خواسته‌شده تبدیل می‌شود
-  const unitWord = (per) => (per === 'bunch' ? 'بسته' : 'شاخه');
-  function priceFor(p, per, size) {
-    if (!p || !p.p) return 0;
-    const from = p.per || 'stem';
-    if (from === per && (per === 'stem' || (p.size || size) === size)) return p.p;
-    const stem = from === 'bunch' ? p.p / (p.size || size || 1) : p.p;
-    return Math.round(per === 'bunch' ? stem * size : stem);
+  let marketFeed = previewFeed || store.get('market-feed', null);
+  function discardExpiredMarketFeed() {
+    if (previewFeed || !market.expired(marketFeed)) return;
+    store.remove('market-feed');
+    marketFeed = null;
   }
-  const stemsOf = (x) => (x.per === 'bunch' ? x.qty * (x.size || 1) : x.qty);
+  discardExpiredMarketFeed();
+  if (!market.valid(marketFeed)) marketFeed = null;
+  let marketOrderPrices = market.orderPrices(marketFeed, !!previewFeed);
+  const orderPriceOf = (id) => priceOf(id) || marketOrderPrices[id] || null;
+  let marketRequest = null;
+  let lastMarketCheck = 0;
+  let marketFetchFailed = false;
   const qtyLabel = (x) => (x.per === 'bunch' ? `${faD(x.qty)} بسته ${faD(x.size)}تایی` : `${faD(x.qty)} شاخه`);
   function rememberPrice(id, p, per = 'stem', size) {
     if (!p) return;
@@ -118,17 +123,25 @@
   // ==========================================================
   //  صفحه‌های اصلی
   // ==========================================================
-  let tab = 'orders';
+  let tab = previewFeed ? 'prices' : 'orders';
+  let priceMode = 'market';
   let priceQuery = '';
+  let marketQuery = '';
   const dirtyPrices = {};
 
   function render() {
     const app = $('#app');
     if (tab === 'orders') app.innerHTML = viewOrders();
-    else if (tab === 'prices') app.innerHTML = viewPrices();
+    else if (tab === 'prices') app.innerHTML = priceMode === 'market' ? viewMarket() : viewPrices();
     else app.innerHTML = viewSettings();
     document.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-    if (tab === 'prices') bindPriceInputs();
+    if (tab === 'prices' && priceMode === 'manual') bindPriceInputs();
+    if (tab === 'prices' && priceMode === 'market') {
+      $('#market-q').addEventListener('input', (e) => {
+        marketQuery = e.target.value;
+        $('#market-list').innerHTML = marketRows();
+      });
+    }
     if (tab === 'settings') bindSettings();
   }
 
@@ -174,12 +187,95 @@
     return h;
   }
 
+  function priceHeader(subtitle, action = '') {
+    return `<header class="head"><div><h1>قیمت روز</h1><div class="sub">${subtitle}</div></div>${action}</header>
+      <div class="seg price-modes" role="group" aria-label="منبع قیمت">
+        <button data-a="price-mode" data-mode="market" aria-pressed="${priceMode === 'market'}">بازار انگور</button>
+        <button data-a="price-mode" data-mode="manual" aria-pressed="${priceMode === 'manual'}">قیمت‌های ثبت‌شده</button>
+      </div>`;
+  }
+
+  function marketStatus() {
+    if (previewFeed) return 'پیش‌نمایش با نرخ‌های منتشرشده';
+    if (!marketFeed) return marketRequest ? 'در حال دریافت قیمت‌ها…' : 'دریافت قیمت‌ها در دسترس نیست';
+    if (marketFetchFailed || marketFeed.status === 'unavailable') return 'دریافت تازه ناموفق بود. آخرین نرخ موجود نمایش داده می‌شود.';
+    if (marketFeed.status === 'snapshot') return 'آخرین نرخ موجود تا برقراری اتصال خودکار';
+    if (marketFeed.publishedDay !== market.day(new Date())) return 'تاریخ آخرین نرخ با امروز فرق دارد';
+    return 'نرخ منتشرشدهٔ امروز';
+  }
+
+  function marketMeta() {
+    return `<p>${esc(marketStatus())}</p>${marketFeed ? `<small>به‌روزرسانی انگور · ${esc(faD(marketFeed.published))}</small>` : ''}`;
+  }
+
+  function viewMarket() {
+    return priceHeader('نرخ عمده‌فروشی بازار گل تهران') +
+      `<section class="market-banner">
+        <div id="market-status" aria-live="polite">${marketMeta()}</div>
+        <div class="market-actions"><a class="link" href="${market.url}" target="_blank" rel="noopener noreferrer">صفحهٔ انگور</a>
+        ${previewFeed ? '' : '<button class="link" data-a="refresh-market">بررسی تازه</button>'}</div>
+      </section>
+      <div class="search">${ic.search}<input class="input" type="search" id="market-q" value="${esc(marketQuery)}" placeholder="جستجوی نام گل" aria-label="جستجوی نام گل" autocomplete="off"></div>
+      <div class="market-list" id="market-list">${marketRows()}</div>`;
+  }
+
+  function marketRows() {
+    if (!marketFeed) return '';
+    const query = market.normalize(marketQuery);
+    const list = marketFeed.rows.filter(row => market.normalize(row.name).includes(query));
+    if (!list.length) return '<div class="none-found">گلی با این نام پیدا نشد.</div>';
+    return list.map(row => `<article class="market-card">
+      <div class="market-name"><h2>${esc(row.name)}</h2><span>${esc(faD(row.unit))}</span></div>
+      <div class="market-quotes">${row.quotes.map(quote => `<div class="market-quote">
+        <span>${esc(quote.grade)}${quote.detail ? ' · ' + esc(quote.detail) : ''}</span>
+        <span class="market-amount"><strong class="num">${fa(quote.amount)}</strong> تومان</span>
+      </div>`).join('')}</div>
+    </article>`).join('');
+  }
+
+  function updateMarketView() {
+    if (tab !== 'prices' || priceMode !== 'market') return;
+    $('#market-status').innerHTML = marketMeta();
+    $('#market-list').innerHTML = marketRows();
+  }
+
+  function refreshMarket(force = false) {
+    if (previewFeed || marketRequest || (!force && Date.now() - lastMarketCheck < marketInterval)) return;
+    lastMarketCheck = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    marketRequest = fetch(window.JUFEL_MARKET_URL || 'market-prices.json', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('market-response');
+        const feed = await response.json();
+        if (feed?.status === 'expired' && Array.isArray(feed.rows) && feed.rows.length === 0) {
+          discardExpiredMarketFeed();
+          return;
+        }
+        if (!market.valid(feed)) throw new Error('market-format');
+        if (market.expired(feed)) throw new Error('market-expired');
+        marketFeed = feed;
+        marketFetchFailed = false;
+        store.set('market-feed', marketFeed);
+      })
+      .catch(() => { marketFetchFailed = true; })
+      .finally(() => {
+        clearTimeout(timeout);
+        marketRequest = null;
+        discardExpiredMarketFeed();
+        marketOrderPrices = market.orderPrices(marketFeed, false);
+        updateMarketView();
+        if (draft && step === 1) refreshGrid();
+      });
+    updateMarketView();
+  }
+
   function viewPrices() {
     const q = priceQuery.trim();
     const fl = allFlowers().filter((f) => !q || f.name.includes(q));
-    let h = `<header class="head"><div><h1>قیمت روز</h1><div class="sub">قیمت خرید هر شاخه یا بسته؛ کنار هر گل در انتخاب سفارش نشان داده می‌شود.</div></div>
-      ${settings.scriptUrl ? `<button class="icon-btn" data-a="pull-prices" aria-label="دریافت قیمت‌ها از گوگل شیت">${ic.cloud}</button>` : ''}</header>
-      <div class="search">${ic.search}<input class="input" id="pq" type="search" placeholder="جستجوی گل" value="${esc(q)}" autocomplete="off"></div>
+    const action = settings.scriptUrl ? `<button class="icon-btn" data-a="pull-prices" aria-label="دریافت قیمت‌ها از گوگل شیت">${ic.cloud}</button>` : '';
+    let h = priceHeader('قیمت‌های خریدی که خودت ثبت کردی', action) +
+      `<div class="search">${ic.search}<input class="input" id="pq" type="search" placeholder="جستجوی گل" value="${esc(q)}" autocomplete="off"></div>
       <div class="price-list">`;
     h += fl.map((f) => {
       const p = priceOf(f.id);
@@ -197,9 +293,8 @@
     const pq = $('#pq');
     pq.addEventListener('input', () => {
       priceQuery = pq.value;
-      const pos = pq.selectionStart;
       render();
-      const n = $('#pq'); n.focus(); n.setSelectionRange(pos, pos);
+      $('#pq').focus();
     });
     document.querySelectorAll('[data-price]').forEach((inp) => bindMoney(inp, (v) => {
       dirtyPrices[inp.dataset.price] = v;
@@ -262,14 +357,7 @@
   function newDraft() {
     return { id: uid(), customer: '', phone: '', due: '', note: '', flowers: [], packs: [], supplies: [], markup: settings.markup, createdAt: new Date().toISOString(), synced: false };
   }
-  function totals(d = draft) {
-    const fl = d.flowers.reduce((s, x) => s + x.qty * x.unit, 0);
-    const pk = d.packs.reduce((s, x) => s + x.qty * x.unit, 0);
-    const sp = d.supplies.reduce((s, x) => s + x.unit, 0);
-    const cost = fl + pk + sp;
-    const price = cost ? roundPrice(cost * (1 + d.markup / 100)) : 0;
-    return { fl, pk, sp, cost, price, profit: price - cost, stems: d.flowers.reduce((s, x) => s + stemsOf(x), 0) };
-  }
+  const totals = (order = draft) => calculateTotals(order, settings.round);
 
   function openWizard(order) {
     draft = order ? JSON.parse(JSON.stringify(order)) : newDraft();
@@ -346,12 +434,12 @@
   }
   function tileHTML(f) {
     const sel = draft.flowers.find((x) => x.fid === f.id);
-    const p = priceOf(f.id);
+    const p = orderPriceOf(f.id);
     return `<button class="fl ${sel ? 'on' : ''}" data-a="pick" data-id="${f.id}">
       <div class="art" style="--tint:${tintOf(f)}">${art(f)}</div>
       ${sel ? `<span class="badge num">${faD(sel.qty)}</span>` : ''}
       <div class="name">${esc(f.name)}</div>
-      <div class="pp ${p ? '' : 'none'} num">${p ? fa(p.p) + (p.per === 'bunch' ? ' / بسته' : '') : 'بدون قیمت'}</div></button>`;
+      <div class="pp ${p ? '' : 'none'} num">${p ? fa(p.p) + (p.per === 'bunch' ? ' / بسته' : '') + (p.market ? ' · انگور' : '') : 'بدون قیمت'}</div></button>`;
   }
   const refreshGrid = () => { const g = $('#w-grid'); if (g) g.innerHTML = gridHTML(); };
 
@@ -470,14 +558,14 @@
   function flowerSheet(fid) {
     const f = byId(fid);
     const ex = draft.flowers.find((x) => x.fid === fid);
-    const p = priceOf(fid);
+    const p = orderPriceOf(fid);
     const per0 = ex ? ex.per || 'stem' : (p && p.per) || 'stem';
     const size0 = (ex && ex.size) || (p && p.size) || 10;
     const st = { per: per0, size: size0, qty: ex ? ex.qty : per0 === 'bunch' ? 1 : 10, unit: ex ? ex.unit : priceFor(p, per0, size0), auto: !ex };
     const quickHTML = (per) => (per === 'bunch' ? [1, 2, 5, 10] : [5, 10, 20, 50]).map((n) => `<button data-s="add" data-n="${n}" class="num">+${faD(n)}</button>`).join('');
     const html = `<div class="sh-head"><div class="art" style="--tint:${tintOf(f)}">${art(f)}</div>
       <div><h3>${esc(f.name)}</h3>
-        <div class="last">${p ? `آخرین قیمت <b class="num">${fa(p.p)}</b> تومان هر ${unitWord(p.per)}${p.per === 'bunch' ? ' ' + faD(p.size) + 'تایی' : ''}، ${ago(p.d)}` : 'هنوز قیمتی برای این گل ثبت نشده'}</div>
+        <div class="last">${p ? `آخرین قیمت <b class="num">${fa(p.p)}</b> تومان هر ${unitWord(p.per)}${p.per === 'bunch' ? ' ' + faD(p.size) + 'تایی' : ''}، ${p.market ? 'انگور · ' + esc(p.grade) : ago(p.d)}` : 'هنوز قیمتی برای این گل ثبت نشده'}</div>
         <div class="photo"><button class="link" data-s="photo">${photos[fid] ? 'تعویض عکس' : 'گذاشتن عکس خودت'}</button>${photos[fid] ? '<button class="link danger" data-s="rm-photo">حذف عکس</button>' : ''}${f.mine ? '<button class="link danger" data-s="rm-flower">حذف این گل</button>' : ''}</div>
       </div></div>
       <div class="seg" style="margin-bottom:14px"><button data-s="per" data-v="stem" aria-pressed="${st.per === 'stem'}">شاخه‌ای</button><button data-s="per" data-v="bunch" aria-pressed="${st.per === 'bunch'}">بسته‌ای</button></div>
@@ -527,7 +615,7 @@
           const item = { fid, name: f.name, qty: st.qty, unit: st.unit, per: st.per, ...(st.per === 'bunch' ? { size: st.size } : {}) };
           const i = draft.flowers.findIndex((x) => x.fid === fid);
           if (i >= 0) draft.flowers[i] = item; else draft.flowers.push(item);
-          rememberPrice(fid, st.unit, st.per, st.size);
+          if (!p?.market || st.unit !== (ex ? ex.unit : priceFor(p, st.per, st.size))) rememberPrice(fid, st.unit, st.per, st.size);
           closeSheet(); refreshGrid(); refreshFoot();
         } else if (a === 'remove') {
           draft.flowers = draft.flowers.filter((x) => x.fid !== fid);
@@ -723,7 +811,12 @@
     const a = b.dataset.a;
     switch (a) {
       case 'new': openWizard(); break;
-      case 'tab': tab = b.dataset.tab; render(); window.scrollTo(0, 0); break;
+      case 'tab':
+        tab = b.dataset.tab; render(); window.scrollTo(0, 0);
+        if (tab === 'prices') refreshMarket();
+        break;
+      case 'price-mode': priceMode = b.dataset.mode; render(); break;
+      case 'refresh-market': refreshMarket(true); break;
       case 'go-settings': tab = 'settings'; render(); window.scrollTo(0, 0); break;
       case 'go-orders': tab = 'orders'; render(); break;
       case 'hide-hint': ui.installHint = false; store.set('ui', ui); render(); break;
@@ -825,6 +918,12 @@
   // ---------- شروع ----------
   render();
   if (settings.scriptUrl) { syncPending(false); pullPrices(false); }
+  if (!previewFeed) {
+    refreshMarket();
+    setInterval(() => { if (!document.hidden) refreshMarket(); }, marketInterval);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshMarket(); });
+    window.addEventListener('online', () => refreshMarket(true));
+  }
   window.addEventListener('online', () => settings.scriptUrl && syncPending(false));
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!previewFeed && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
