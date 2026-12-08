@@ -1,0 +1,595 @@
+{
+  "published": "۱۶ آذر، ۱۲ ظهر",
+  "publishedDay": "1405/09/16",
+  "checkedAt": "2026-12-07T08:30:00Z",
+  "status": "snapshot",
+  "rows": [
+    {
+      "name": "رز هلندی",
+      "unit": "20 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 3380000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3300000,
+          "detail": ""
+        },
+        {
+          "grade": "سوپر (B)",
+          "amount": 3250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "رز رنگ خاص",
+      "unit": "20 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 3600000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3500000,
+          "detail": "سفید"
+        }
+      ]
+    },
+    {
+      "name": "رز هفت رنگ",
+      "unit": "20 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 4600000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "رز ژولیت",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 3900000,
+          "detail": "سفید"
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3800000,
+          "detail": "صورتی"
+        }
+      ]
+    },
+    {
+      "name": "رز ایرانی",
+      "unit": "50 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2950000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 2900000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "رز مینیاتور",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 950000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 880000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "آلسترومریا",
+      "unit": "10 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 390000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 295000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "آنتریوم",
+      "unit": "15شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2500000,
+          "detail": "سفید"
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3150000,
+          "detail": ""
+        },
+        {
+          "grade": "سوپر (B)",
+          "amount": 3120000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "مخلصه",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 450000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گلایول",
+      "unit": "شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 150000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 135000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "مریم دزفول",
+      "unit": "25 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 3750000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3550000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "آفتاب گردان",
+      "unit": "25 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 3400000,
+          "detail": ""
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 3300000,
+          "detail": ""
+        },
+        {
+          "grade": "سوپر (B)",
+          "amount": 3250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "پسته",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "داوودی خوشه ای",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 300000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "ارکیده",
+      "unit": "هر گل",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 190000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "به ژاپنی",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 850000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "پنبه",
+      "unit": "گلی",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 80000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "ژیپسوفیلا",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 900000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "دکمه ای",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 150000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "تاج خروس",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "زنبوری",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 800000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "ژربرا",
+      "unit": "10 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 900000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "نرگس",
+      "unit": "50 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 1800000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "آنمون",
+      "unit": "5شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل کلم",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "شیپوری هلندی",
+      "unit": "هردسته 5تایی",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 800000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "قرنفول",
+      "unit": "دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل میمون",
+      "unit": "دسته 5 عددی",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 360000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "شب بو",
+      "unit": "25 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2400000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "زنبق هلندی",
+      "unit": "25 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2300000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "لیلیوم",
+      "unit": "هر شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 4900000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "اورینتال",
+      "unit": "5 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 5400000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "فریزیا",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 400000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "لیسانتوس",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 180000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "میخک مینیاتوری",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 250000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "میخک شاخه ای",
+      "unit": "25تایی",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 450000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "هورتانسیا",
+      "unit": "گل",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 340000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "ورونیکا",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 450000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "همیشه بهار",
+      "unit": "5بسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 680000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل مینا",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 350000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل آستر",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 850000,
+          "detail": "یاسی"
+        },
+        {
+          "grade": "ممتاز (A)",
+          "amount": 900000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل استرلیتزیا",
+      "unit": "10 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2500000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "گل بابونه",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 1890000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "آمارانتوس",
+      "unit": "هر دسته",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2500000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "پیونی",
+      "unit": "10 شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 5500000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "لاله",
+      "unit": "5شاخه",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 2500000,
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "name": "لیلی رز",
+      "unit": "دسته ای",
+      "quotes": [
+        {
+          "grade": "فوق (+A)",
+          "amount": 6800000,
+          "detail": ""
+        }
+      ]
+    }
+  ]
+}
