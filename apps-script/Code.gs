@@ -73,29 +73,43 @@ function doGet() {
 }
 
 function doPost(e) {
+  const requestId = e.parameter?.jufelReply;
+  const isForm = /^[0-9a-f]{32}$/.test(requestId || '');
+  const reply = (result) => isForm ? formReply_(requestId, result) : json(result);
   let body;
-  try { body = JSON.parse(e.postData.contents); } catch (err) { return json({ ok: false, error: 'bad-json' }); }
+  try { body = JSON.parse(isForm ? e.parameter.jufelRequest : e.postData.contents); }
+  catch { return reply({ ok: false, error: 'bad-json' }); }
   const token = PropertiesService.getScriptProperties().getProperty('JUFEL_WEB_APP_TOKEN');
-  if (!token || body.token !== token) return json({ ok: false, error: 'bad-token' });
+  if (!token || body?.token !== token) return reply({ ok: false, error: 'bad-token' });
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     switch (body.action) {
-      case 'ping': return json({ ok: true, accounting: true });
+      case 'ping': return reply({ ok: true, accounting: true });
       case 'saveOrder':
       case 'saveOrderPricing':
-        if (body.order?.status !== 'final') return json({ ok: false, error: 'order-not-final' });
-        return json(saveOrder(body.order));
-      case 'getPrices': return json({ ok: true, prices: getPrices() });
-      case 'savePrices': upsertPrices(body.prices || []); return json({ ok: true });
-      default: return json({ ok: false, error: 'unknown-action' });
+        if (body.order?.status !== 'final') return reply({ ok: false, error: 'order-not-final' });
+        return reply(saveOrder(body.order));
+      case 'getPrices': return reply({ ok: true, prices: getPrices() });
+      case 'savePrices': upsertPrices(body.prices || []); return reply({ ok: true });
+      default: return reply({ ok: false, error: 'unknown-action' });
     }
   } catch (err) {
-    return json({ ok: false, error: String(err) });
+    return reply({ ok: false, error: String(err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+function formReply_(requestId, result) {
+  // The response can only be delivered to the published Jufel origin.
+  const message = JSON.stringify({ type: 'jufel-accounting-reply', requestId, result })
+    .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  return HtmlService.createHtmlOutput(
+    '<!doctype html><meta charset="utf-8"><script>window.top.postMessage(' +
+      message + ', "https://mamarezaghafourii-crypto.github.io")</script>'
+  ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 function json(o) {

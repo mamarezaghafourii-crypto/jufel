@@ -329,6 +329,7 @@
     <section class="card"><h2>گوگل شیت</h2><p>کد اتصال را از منوی «ژوفل» در شیت بردار و اینجا وارد کن.</p>
       <label class="field"><span>کد اتصال</span><textarea class="input" id="s-accounting-code" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
       <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
+      <button class="link" data-a="pair-accounting-ios">مسیر جایگزین آیفون</button>
       <div class="status" id="s-status" role="status">${settings.scriptUrl ? 'آدرس اتصال روی این دستگاه ذخیره شده است.' : ''}</div>
       <a class="link" id="s-connection-check" target="_blank" rel="noopener noreferrer" hidden>آزمایش باز شدن وب‌اپ گوگل</a>
       <details class="accounting-advanced"><summary>اتصال دستی</summary>
@@ -928,8 +929,62 @@
   // ==========================================================
   //  گوگل شیت
   // ==========================================================
+  function googleFormRequest(endpoint, payload) {
+    return new Promise((resolve, reject) => {
+      const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const frame = document.createElement('iframe');
+      frame.name = 'jufel-accounting-' + requestId;
+      frame.title = 'اتصال گوگل شیت';
+      frame.hidden = true;
+      const form = document.createElement('form');
+      form.action = endpoint;
+      form.method = 'POST';
+      form.target = frame.name;
+      form.hidden = true;
+      for (const [name, value] of Object.entries({ jufelReply: requestId, jufelRequest: JSON.stringify(payload) })) {
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = name;
+        field.value = value;
+        form.append(field);
+      }
+
+      function finish(error, result) {
+        clearTimeout(timeout);
+        window.removeEventListener('message', receive);
+        form.remove();
+        frame.remove();
+        if (error) reject(error); else resolve(result);
+      }
+      function receive(event) {
+        const googleOrigin = /^https:\/\/(?:script\.google\.com|script\.googleusercontent\.com|[a-z0-9-]+-script\.googleusercontent\.com)$/.test(event.origin);
+        if (!googleOrigin || event.data?.type !== 'jufel-accounting-reply' || event.data.requestId !== requestId) return;
+        finish(null, event.data.result);
+      }
+      const timeout = setTimeout(() => finish(new Error('connect-timeout')), 30000);
+      window.addEventListener('message', receive);
+      document.body.append(frame, form);
+      form.submit();
+    });
+  }
+
   async function api(action, payload, connection = settings) {
     if (!connection.scriptUrl) throw new Error('no-url');
+    const request = { action, token: connection.token, ...payload };
+    if (connection.accountingTransport === 'google-form') {
+      const endpoint = googleDeploymentUrl(connection.scriptUrl);
+      if (!endpoint) throw new Error('connect-access');
+      sheetRequests++;
+      try {
+        const data = await googleFormRequest(endpoint, request);
+        if (!data?.ok) throw new Error(data?.error || 'failed');
+        return data;
+      } finally {
+        sheetRequests--;
+        if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
+      }
+    }
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), action === 'ping' ? 30000 : 20000);
     sheetRequests++;
@@ -939,7 +994,7 @@
         response = await fetch(connection.scriptUrl, {
           method: 'POST', redirect: 'follow', credentials: 'omit', signal: ctrl.signal,
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // بدون preflight
-          body: JSON.stringify({ action, token: connection.token, ...payload }),
+          body: JSON.stringify(request),
         });
       } catch {
         throw new Error(ctrl.signal.aborted ? 'connect-timeout' : 'connect-network');
@@ -1034,6 +1089,7 @@
     }
   }
   let accountingBusy = false;
+  let connectingAccounting = false;
 
   function googleDeploymentUrl(value) {
     try {
@@ -1046,7 +1102,8 @@
     }
   }
 
-  async function connectAccounting(button, pairing) {
+  async function connectAccounting(button, pairing, useGoogleForm = false) {
+    if (connectingAccounting) return;
     const status = $('#s-status');
     const check = $('#s-connection-check');
     check.hidden = true;
@@ -1063,10 +1120,23 @@
         return;
       }
     }
-    button.disabled = true;
+    connection.accountingTransport = useGoogleForm ||
+      (settings.scriptUrl === connection.scriptUrl && settings.accountingTransport === 'google-form')
+      ? 'google-form' : 'fetch';
+    connectingAccounting = true;
+    const buttons = document.querySelectorAll('[data-a="pair-accounting"], [data-a="pair-accounting-ios"], [data-a="test-conn"]');
+    buttons.forEach((action) => { action.disabled = true; });
     status.textContent = 'در حال بررسی اتصال…';
     try {
-      const result = await api('ping', {}, connection);
+      let result;
+      try {
+        result = await api('ping', {}, connection);
+      } catch (error) {
+        if (!pairing || connection.accountingTransport !== 'fetch' || !/^connect-/.test(error.message)) throw error;
+        connection.accountingTransport = 'google-form';
+        status.textContent = 'در حال امتحان مسیر سازگار با آیفون…';
+        result = await api('ping', {}, connection);
+      }
       if (pairing && !result.accounting) throw new Error('unsupported-sheet');
       const needsTransfer = result.accounting && settings.accountingDestination !== connection.scriptUrl;
       const updatedSettings = {
@@ -1108,7 +1178,8 @@
         check.hidden = false;
       }
     } finally {
-      button.disabled = false;
+      connectingAccounting = false;
+      buttons.forEach((action) => { action.disabled = false; });
     }
   }
   async function pullPrices(loud) {
@@ -1231,6 +1302,7 @@
       case 'pull-prices': pullPrices(true); break;
       case 'test-conn': await connectAccounting(b, false); break;
       case 'pair-accounting': await connectAccounting(b, true); break;
+      case 'pair-accounting-ios': await connectAccounting(b, true, true); break;
       case 'sync-all': syncPending(true); break;
       case 'sync-accounting': await syncAccounting(b); break;
     }
