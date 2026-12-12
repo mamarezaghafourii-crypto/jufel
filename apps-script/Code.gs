@@ -2,11 +2,10 @@
  * دفتر گل — اتصال به گوگل شیت
  * ------------------------------------------------------------
  * ۱. در گوگل شیت: Extensions ← Apps Script و این کد را جایگزین کن.
- * ۲. در Project Settings → Script properties، رمز اتصال را در JUFEL_WEB_APP_TOKEN ذخیره کن.
- * ۳. یک بار تابع setup را Run کن تا برگه‌ها ساخته شوند.
- * ۴. Deploy ← New deployment ← Web app
+ * ۲. یک بار تابع setup را Run کن تا برگه‌ها ساخته شوند.
+ * ۳. Deploy ← New deployment ← Web app
  *      Execute as: Me   |   Who has access: Anyone
- *    آدرس Web App را در تنظیمات برنامه بچسبان.
+ * ۴. در شیت، از منوی «ژوفل» کد اتصال را بگیر و در تنظیمات اپ وارد کن.
  */
 
 const ORDERS = 'سفارش‌ها';
@@ -26,6 +25,48 @@ const PRICING_COLUMNS = [
 ];
 const PRICE_HEAD = ['شناسه', 'گل', 'قیمت خرید هر شاخه (تومان)', 'تاریخ به‌روزرسانی'];
 
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('ژوفل')
+    .addItem('کد اتصال اپ', 'showJufelPairing')
+    .addToUi();
+}
+
+function showJufelPairing() {
+  const ui = SpreadsheetApp.getUi();
+  const url = ScriptApp.getService().getUrl();
+  if (!url || !url.endsWith('/exec')) {
+    ui.alert('Web App ژوفل هنوز منتشر نشده است.');
+    return;
+  }
+  const properties = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let token;
+  try {
+    properties.setProperty('JUFEL_SPREADSHEET_ID', SpreadsheetApp.getActiveSpreadsheet().getId());
+    token = properties.getProperty('JUFEL_WEB_APP_TOKEN');
+    if (!token) {
+      token = Utilities.getUuid() + Utilities.getUuid();
+      properties.setProperty('JUFEL_WEB_APP_TOKEN', token);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  const view = HtmlService.createTemplate(`<!doctype html><meta charset="utf-8">
+    <body dir="rtl" style="font:15px Arial,sans-serif;padding:16px">
+      <p>کد کامل را در تنظیمات اپ ژوفل روی آیفون وارد کن. این کد دسترسی به حسابداری ژوفل می‌دهد.</p>
+      <textarea id="code" dir="ltr" readonly style="box-sizing:border-box;width:100%;height:100px;padding:8px"><?= code ?></textarea>
+      <button onclick="const input=document.getElementById('code');input.select();document.execCommand('copy');">کپی کد اتصال</button>
+    </body>`);
+  view.code = JSON.stringify({ url, token });
+  ui.showModalDialog(view.evaluate().setWidth(430).setHeight(245), 'کد اتصال اپ ژوفل');
+}
+
+function jufelWorkbook_() {
+  const id = PropertiesService.getScriptProperties().getProperty('JUFEL_SPREADSHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
 // ---------------------------------------------------------------
 function doGet() {
   return json({ ok: true, msg: 'دفتر گل وصل است' });
@@ -41,7 +82,7 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     switch (body.action) {
-      case 'ping': return json({ ok: true });
+      case 'ping': return json({ ok: true, accounting: true });
       case 'saveOrder':
       case 'saveOrderPricing': return json(saveOrder(body.order));
       case 'getPrices': return json({ ok: true, prices: getPrices() });
@@ -63,6 +104,8 @@ function json(o) {
 //  راه‌اندازی اولیه: ساخت برگه‌ها و فهرست گل‌ها
 // ---------------------------------------------------------------
 function setup() {
+  const workbook = SpreadsheetApp.getActiveSpreadsheet();
+  PropertiesService.getScriptProperties().setProperty('JUFEL_SPREADSHEET_ID', workbook.getId());
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -76,11 +119,11 @@ function setup() {
   } finally {
     lock.releaseLock();
   }
-  SpreadsheetApp.getActiveSpreadsheet().toast('برگه‌ها آماده‌اند');
+  workbook.toast('برگه‌ها آماده‌اند');
 }
 
 function ordersSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = jufelWorkbook_();
   let sh = ss.getSheetByName(ORDERS);
   if (!sh) {
     sh = ss.insertSheet(ORDERS, 0);
@@ -116,7 +159,7 @@ function pricingColumns_(sh) {
 }
 
 function pricesSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = jufelWorkbook_();
   let sh = ss.getSheetByName(PRICES);
   if (!sh) {
     sh = ss.insertSheet(PRICES, 1);
@@ -136,7 +179,7 @@ function pricesSheet_() {
 //  ذخیره‌ی سفارش: یک ردیف در «سفارش‌ها» + یک برگه‌ی جدا به اسم مشتری
 // ---------------------------------------------------------------
 function saveOrder(o) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = jufelWorkbook_();
   const sum = ordersSheet_();
   const columns = pricingColumns_(sum);
   const t = o.totals;
@@ -167,8 +210,8 @@ function saveOrder(o) {
   writeProject_(sh, o, pricing);
 
   const link = '=HYPERLINK("#gid=' + sh.getSheetId() + '","' + sheetName.replace(/"/g, '') + '")';
-  const row = [o.id, o.date, o.customer, o.phone || '', o.due || '', t.flowers, t.packs, t.supplies,
-    t.cost, pricing.manualPrice === '' ? o.markup / 100 : '', t.profit, t.price, link, o.note || '', new Date()];
+  const row = [o.id, o.date, sheetText_(o.customer), o.phone ? "'" + o.phone : '', sheetText_(o.due), t.flowers, t.packs, t.supplies,
+    t.cost, pricing.manualPrice === '' ? o.markup / 100 : '', t.profit, t.price, link, sheetText_(o.note), new Date()];
   sum.getRange(rowNum, 1, 1, row.length).setValues([row]);
   columns.forEach(({ key, column }) => sum.getRange(rowNum, column).setValue(pricing[key]));
   sum.getRange(rowNum, 10).setNumberFormat('0%');
@@ -184,8 +227,9 @@ function writeProject_(sh, o, pricing) {
   sh.clear();
   sh.setRightToLeft(true);
   const t = o.totals;
-  sh.getRange('A1').setValue(o.customer).setFontSize(18).setFontWeight('bold');
-  const info = [['تاریخ', o.date], ['تلفن', o.phone || ''], ['زمان تحویل', o.due || ''], ['یادداشت', o.note || '']];
+  sh.getRange('A1').setValue(sheetText_(o.customer)).setFontSize(18).setFontWeight('bold');
+  const info = [['تاریخ', o.date], ['تلفن', o.phone ? "'" + o.phone : ''],
+    ['زمان تحویل', sheetText_(o.due)], ['یادداشت', sheetText_(o.note)]];
   sh.getRange(2, 1, info.length, 2).setValues(info);
   sh.getRange(2, 1, info.length, 1).setFontColor('#6F5B72');
 
@@ -193,9 +237,9 @@ function writeProject_(sh, o, pricing) {
   const head = [['بخش', 'آیتم', 'تعداد', 'قیمت خرید واحد', 'جمع']];
   sh.getRange(start, 1, 1, 5).setValues(head).setFontWeight('bold').setBackground('#F7DDE8');
   const rows = [];
-  (o.flowers || []).forEach((x) => rows.push(['گل', x.name, x.qty, x.unit, x.qty * x.unit]));
-  (o.packs || []).forEach((x) => rows.push(['بسته‌بندی', x.name, x.qty, x.unit, x.qty * x.unit]));
-  (o.supplies || []).forEach((x) => rows.push(['ملزومات', x.name, x.qty, x.unit, x.qty * x.unit]));
+  (o.flowers || []).forEach((x) => rows.push(['گل', sheetText_(x.name), x.qty, x.unit, x.qty * x.unit]));
+  (o.packs || []).forEach((x) => rows.push(['بسته‌بندی', sheetText_(x.name), x.qty, x.unit, x.qty * x.unit]));
+  (o.supplies || []).forEach((x) => rows.push(['ملزومات', sheetText_(x.name), x.qty, x.unit, x.qty * x.unit]));
   if (rows.length) sh.getRange(start + 1, 1, rows.length, 5).setValues(rows);
 
   const r = start + rows.length + 2;
@@ -220,6 +264,11 @@ function writeProject_(sh, o, pricing) {
   sh.getRange(r + 5, 3, 2, 1).setNumberFormat('0.00%');
   sh.getRange(priceRow - 1, 3).setNumberFormat('0.00%');
   sh.setColumnWidth(1, 90); sh.setColumnWidth(2, 220); sh.setColumnWidth(3, 70); sh.setColumnWidth(4, 130); sh.setColumnWidth(5, 130);
+}
+
+function sheetText_(value) {
+  const text = String(value ?? '');
+  return /^\s*=/.test(text) ? "'" + text : text;
 }
 
 function clean_(s) {

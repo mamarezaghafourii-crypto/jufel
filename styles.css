@@ -366,6 +366,8 @@ textarea.message-preview { height: min(42vh, 360px); min-height: 120px; }
 .sticky-save .btn { pointer-events: auto; box-shadow: 0 12px 26px -10px rgba(184, 48, 106, .7); }
 
 /* ---------- تنظیمات و جزئیات ---------- */
+.accounting-advanced { margin-top: 12px; }
+.accounting-advanced summary { cursor: pointer; color: var(--ink-2); font-size: 13px; margin-bottom: 10px; }
 .card { background: var(--surface); border-radius: var(--r-lg); padding: 18px; box-shadow: var(--shadow); margin-bottom: 14px; }
 .card h2 { font-size: 17px; margin: 0 0 4px; font-weight: 800; }
 .card p { font-size: 14px; color: var(--ink-2); margin: 0 0 14px; }

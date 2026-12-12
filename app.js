@@ -317,11 +317,15 @@
       <input id="s-message-template" type="file" accept=".txt,text/plain" hidden>
       <button class="btn ghost block" data-a="import-message-template">بارگذاری فایل متن</button>
     </section>
-    <section class="card"><h2>گوگل شیت</h2><p>آدرس Web App و رمز اتصال را از تنظیمات Apps Script وارد کن.</p>
+    <section class="card"><h2>گوگل شیت</h2><p>کد اتصال را از منوی «ژوفل» در شیت بردار و اینجا وارد کن.</p>
+      <label class="field"><span>کد اتصال</span><textarea class="input" id="s-accounting-code" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
+      <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
+      <div class="status" id="s-status" role="status">${settings.scriptUrl ? 'آدرس اتصال روی این دستگاه ذخیره شده است.' : ''}</div>
+      <details class="accounting-advanced"><summary>اتصال دستی</summary>
       <label class="field"><span>آدرس Web App</span><input class="input" id="s-url" dir="ltr" value="${esc(settings.scriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocorrect="off"></label>
-      <label class="field"><span>رمز اتصال</span><input class="input" id="s-token" dir="ltr" value="${esc(settings.token)}" autocapitalize="off" autocorrect="off"></label>
+      <label class="field"><span>رمز اتصال</span><input class="input" type="password" id="s-token" dir="ltr" value="${esc(settings.token)}" autocapitalize="off" autocorrect="off"></label>
       <button class="btn ghost block" data-a="test-conn">بررسی اتصال</button>
-      <div class="status" id="s-status"></div>
+      </details>
     </section>
     <section class="card"><h2>پشتیبان</h2><p>${faD(orders.length)} سفارش روی این گوشی ذخیره است${orders.some((o) => !o.synced) ? `؛ ${faD(orders.filter((o) => !o.synced).length)} سفارش هنوز به گوگل شیت نرفته` : ''}.</p>
       <div class="foot-actions">
@@ -336,11 +340,9 @@
     const upd = () => {
       settings.markup = Math.min(500, num($('#s-markup').value)) || 0;
       settings.shopName = $('#s-shop').value.trim();
-      settings.scriptUrl = $('#s-url').value.trim();
-      settings.token = $('#s-token').value.trim();
       store.set('settings', settings);
     };
-    ['#s-markup', '#s-shop', '#s-url', '#s-token'].forEach((s) => $(s).addEventListener('change', upd));
+    ['#s-markup', '#s-shop'].forEach((s) => $(s).addEventListener('change', upd));
     $('#s-round').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
       settings.round = Number(b.dataset.v); store.set('settings', settings);
@@ -876,15 +878,15 @@
   // ==========================================================
   //  گوگل شیت
   // ==========================================================
-  async function api(action, payload) {
-    if (!settings.scriptUrl) throw new Error('no-url');
+  async function api(action, payload, connection = settings) {
+    if (!connection.scriptUrl) throw new Error('no-url');
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), 20000);
     try {
-      const r = await fetch(settings.scriptUrl, {
+      const r = await fetch(connection.scriptUrl, {
         method: 'POST', redirect: 'follow', signal: ctrl.signal,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // بدون preflight
-        body: JSON.stringify({ action, token: settings.token, ...payload }),
+        body: JSON.stringify({ action, token: connection.token, ...payload }),
       });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error || 'failed');
@@ -921,16 +923,17 @@
       return false;
     }
   }
-  async function syncPending(loud) {
+  async function syncPending(loud, redraw = true) {
     const pend = orders.filter((o) => !o.synced);
     if (!pend.length) { if (loud) toast('همه‌ی سفارش‌ها در گوگل شیت هستند'); return; }
     let ok = 0;
     for (const o of pend) if (await syncOrder(o, false)) ok++;
     if (loud) toast(ok === pend.length ? `${faD(ok)} سفارش ارسال شد` : `${faD(ok)} از ${faD(pend.length)} سفارش ارسال شد؛ بقیه بعداً`);
-    render();
+    if (redraw) render();
   }
-  async function syncAccounting(button) {
-    const status = $('#s-transfer');
+  async function syncAccounting(button, status = $('#s-transfer'), verified = false) {
+    if (accountingBusy) return;
+    accountingBusy = true;
     const batch = [...orders];
     const catalog = allFlowers();
     const savedPrices = catalog.flatMap((flower) => {
@@ -941,7 +944,7 @@
     button.disabled = true;
     try {
       status.textContent = 'در حال بررسی اتصال…';
-      await api('ping', {});
+      if (!verified) await api('ping', {});
       let sent = 0;
       for (const [index, order] of batch.entries()) {
         status.textContent = `در حال ارسال سفارش ${faD(index + 1)} از ${faD(batch.length)}…`;
@@ -958,6 +961,57 @@
       status.textContent = `${faD(sent)} از ${faD(batch.length)} سفارش و ${faD(savedPrices.length)} قیمت ارسال شد.`;
     } catch (error) {
       status.textContent = error.message === 'no-url' ? 'اول آدرس Web App را در تنظیمات وارد کن.' : 'اتصال برقرار نشد. آدرس Web App و رمز را بررسی کن.';
+    } finally {
+      accountingBusy = false;
+      button.disabled = false;
+    }
+  }
+  let accountingBusy = false;
+
+  async function connectAccounting(button, pairing) {
+    const status = $('#s-status');
+    let connection = { scriptUrl: $('#s-url').value.trim(), token: $('#s-token').value.trim() };
+    if (pairing) {
+      try {
+        const code = JSON.parse($('#s-accounting-code').value.trim());
+        if (!/^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(code.url) ||
+          typeof code.token !== 'string' || !code.token) throw new Error('invalid-code');
+        connection = { scriptUrl: code.url, token: code.token };
+      } catch {
+        status.textContent = 'کد کامل را از منوی ژوفل در گوگل شیت کپی کن.';
+        return;
+      }
+    }
+    button.disabled = true;
+    status.textContent = 'در حال بررسی اتصال…';
+    try {
+      const result = await api('ping', {}, connection);
+      if (pairing && !result.accounting) throw new Error('unsupported-sheet');
+      const needsTransfer = result.accounting && settings.accountingDestination !== connection.scriptUrl;
+      const updatedSettings = {
+        ...settings, ...connection,
+        accountingDestination: result.accounting ? connection.scriptUrl : '',
+      };
+      if (!store.set('settings', updatedSettings)) {
+        status.textContent = 'ذخیرهٔ اتصال روی این دستگاه انجام نشد.';
+        return;
+      }
+      Object.assign(settings, updatedSettings);
+      $('#s-accounting-code').value = '';
+      $('#s-url').value = connection.scriptUrl;
+      $('#s-token').value = connection.token;
+      status.textContent = 'اتصال برقرار است.';
+      if (needsTransfer) {
+        orders.forEach((order) => { order.synced = false; });
+        saveOrders();
+        await syncAccounting(button, status, true);
+      } else {
+        await syncPending(false, false);
+      }
+      await pullPrices(false);
+    } catch (error) {
+      status.textContent = error.message === 'bad-token' ? 'رمز اتصال با Apps Script یکی نیست.' :
+        error.message === 'no-url' ? 'آدرس Web App را وارد کن.' : 'اتصال برقرار نشد. کد یا آدرس Web App را بررسی کن.';
     } finally {
       button.disabled = false;
     }
@@ -1067,14 +1121,8 @@
         break;
       }
       case 'pull-prices': pullPrices(true); break;
-      case 'test-conn': {
-        const st = $('#s-status');
-        st.innerHTML = 'در حال بررسی…';
-        settings.scriptUrl = $('#s-url').value.trim(); settings.token = $('#s-token').value.trim(); store.set('settings', settings);
-        try { await api('ping', {}); st.innerHTML = '<i class="dot"></i> اتصال برقرار است'; pullPrices(false); }
-        catch (err) { st.innerHTML = `<i class="dot pending"></i> ${err.message === 'bad-token' ? 'رمز اتصال با کد Apps Script یکی نیست' : err.message === 'no-url' ? 'آدرس Web App را وارد کن' : 'وصل نشد؛ آدرس و دسترسی Anyone را بررسی کن'}`; }
-        break;
-      }
+      case 'test-conn': await connectAccounting(b, false); break;
+      case 'pair-accounting': await connectAccounting(b, true); break;
       case 'sync-all': syncPending(true); break;
       case 'sync-accounting': await syncAccounting(b); break;
     }
