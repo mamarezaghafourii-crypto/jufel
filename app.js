@@ -27,6 +27,8 @@
   const ui = Object.assign({ installHint: true }, store.get('ui', {}));
   let messageTemplate = store.get('customer-message-template', '');
   const saveOrders = () => store.set('orders', orders);
+  const isFinalOrder = (order) => order.status === 'final';
+  const pendingOrders = () => orders.filter((order) => isFinalOrder(order) && !order.synced);
   const savePrices = () => store.set('prices', prices);
 
   // ---------- ابزار ----------
@@ -156,7 +158,7 @@
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     const mk = jMonthKey(new Date());
-    const month = orders.filter((o) => jMonthKey(o.createdAt) === mk);
+    const month = orders.filter((o) => isFinalOrder(o) && jMonthKey(o.createdAt) === mk);
     const mProfit = month.reduce((s, o) => s + o.profit, 0);
     const list = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -182,7 +184,9 @@
       const stems = o.flowers.reduce((s, x) => s + stemsOf(x), 0);
       return `<button class="order" data-a="open-order" data-id="${o.id}">${bunch(o)}
         <div style="min-width:0"><div class="who">${esc(o.customer)}</div><div class="meta">${jDate(o.createdAt)}، ${faD(stems)} شاخه</div></div>
-        <div class="money"><div class="price num">${fa(o.price)}</div><div class="profit"><i class="dot ${o.synced ? '' : 'pending'}" title="${o.synced ? 'در گوگل شیت ذخیره شده' : 'هنوز به گوگل شیت نرفته'}"></i><span>سود <span class="num">${fa(o.profit)}</span></span></div></div>
+        <div class="money"><div class="price num">${fa(o.price)}</div><div class="profit">${isFinalOrder(o)
+          ? `<i class="dot ${o.synced ? '' : 'pending'}" title="${o.synced ? 'در گوگل شیت ذخیره شده' : 'در انتظار ارسال'}"></i><span>سود <span class="num">${fa(o.profit)}</span></span>`
+          : `<span>${o.status === 'draft' ? 'پیش‌نویس' : 'نیاز به نهایی‌کردن'}</span>`}</div></div>
       </button>`;
     }).join('') + '</div>';
     return h;
@@ -304,6 +308,7 @@
   }
 
   function viewSettings() {
+    const pending = pendingOrders().length;
     return `<header class="head"><div><h1>تنظیمات</h1></div><button class="icon-btn" data-a="go-orders" aria-label="بازگشت">${ic.back}</button></header>
     <section class="card"><h2>قیمت‌گذاری</h2><p>درصد سود پیش‌فرض روی بهای تمام‌شده؛ برای هر سفارش جداگانه هم قابل تغییر است.</p>
       <label class="field"><span>درصد سود</span><input class="input num" id="s-markup" inputmode="numeric" value="${faD(settings.markup)}"></label>
@@ -327,10 +332,10 @@
       <button class="btn ghost block" data-a="test-conn">بررسی اتصال</button>
       </details>
     </section>
-    <section class="card"><h2>پشتیبان</h2><p>${faD(orders.length)} سفارش روی این گوشی ذخیره است${orders.some((o) => !o.synced) ? `؛ ${faD(orders.filter((o) => !o.synced).length)} سفارش هنوز به گوگل شیت نرفته` : ''}.</p>
+    <section class="card"><h2>پشتیبان</h2><p>${faD(pending)} سفارش نهایی در انتظار ارسال به گوگل شیت است.</p>
       <div class="foot-actions">
         <button class="btn ghost block" data-a="sync-all">${ic.cloud} ارسال سفارش‌های مانده</button>
-        <button class="btn ghost block" data-a="sync-accounting">${ic.cloud} انتقال همهٔ سفارش‌ها و قیمت‌ها</button>
+        <button class="btn ghost block" data-a="sync-accounting">${ic.cloud} انتقال سفارش‌های نهایی و قیمت‌ها</button>
       </div>
       <div class="status" id="s-transfer" role="status"></div>
     </section>`;
@@ -432,7 +437,10 @@
         <div><small>سود خالص (تومان)</small><b class="num" id="p-profit">${fa(t.profit)}</b></div>
         <small class="profit-margin">حاشیه سود از فروش <span class="num" id="p-margin">${percent(t.margin)}</span></small>
       </div>
-      <button class="btn block" data-a="save">${ic.cloud} ${settings.scriptUrl ? 'ذخیره در گوگل شیت' : 'ذخیره‌ی سفارش'}</button></div>`;
+      <div class="order-save-actions">
+        <button class="btn ghost" data-a="save-quote">ذخیره پیش‌نویس</button>
+        <button class="btn" data-a="finalize-order">ثبت نهایی سفارش</button>
+      </div></div>`;
     const label = { 1: 'بسته‌بندی', 2: 'ملزومات', 3: 'قیمت‌گذاری' }[step];
     const small = step === 1
       ? (t.stems ? `${faD(draft.flowers.length)} نوع گل، ${faD(t.stems)} شاخه` : 'هنوز گلی انتخاب نشده')
@@ -570,7 +578,8 @@
       button.setAttribute('aria-pressed', !t.manual && Number(button.dataset.v) === draft.markup);
     });
     const invalid = !$('#p-commission').validity.valid || !$('#p-holding').validity.valid;
-    $('[data-a="save"]').disabled = invalid;
+    $('[data-a="save-quote"]').disabled = invalid;
+    $('[data-a="finalize-order"]').disabled = invalid;
     $('[data-a="order-message"]').disabled = invalid;
   }
 
@@ -783,6 +792,9 @@
   function orderSheet(id) {
     const o = orders.find((x) => x.id === id); if (!o) return;
     const t = savedTotals(o);
+    const final = isFinalOrder(o);
+    const syncStatus = final ? (o.synced ? 'در گوگل شیت' : 'نهایی · در انتظار ارسال') :
+      (o.status === 'draft' ? 'پیش‌نویس' : o.synced ? 'ارسال‌شده در نسخهٔ قبلی' : 'نیاز به نهایی‌کردن');
     const items = [
       ...o.flowers.map((x) => [`${x.name}، ${qtyLabel(x)}`, fa(x.qty * x.unit)]),
       ...o.packs.map((x) => [`${PACKS.find(([k]) => k === x.type)[1]}${x.label ? ' (' + x.label + ')' : ''}${x.qty > 1 ? ' ×' + faD(x.qty) : ''}`, fa(x.qty * x.unit)]),
@@ -790,7 +802,7 @@
     ];
     const html = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px">
         <div><h3 style="margin:0;font-size:22px;font-weight:850">${esc(o.customer)}</h3><div style="color:var(--ink-2);font-size:14px">${jDate(o.createdAt, { weekday: 'long', day: 'numeric', month: 'long' })}${o.due ? '، تحویل: ' + esc(o.due) : ''}</div></div>
-        <span class="pill ${o.synced ? '' : 'pending'}"><i class="dot ${o.synced ? '' : 'pending'}"></i>${o.synced ? 'در گوگل شیت' : 'فقط روی گوشی'}</span></div>
+        <span class="pill ${o.synced ? '' : 'pending'}"><i class="dot ${o.synced ? '' : 'pending'}"></i>${syncStatus}</span></div>
       ${o.phone ? `<div style="font-size:14px;margin-bottom:4px"><a class="link" href="tel:${esc(toEn(o.phone))}">${esc(o.phone)}</a></div>` : ''}
       ${o.note ? `<p style="font-size:14px;color:var(--ink-2);margin:4px 0 8px">${esc(o.note)}</p>` : ''}
       <div class="detail-items">${items.map(([a, b]) => `<div class="it"><span>${esc(a)}</span><span class="num">${b}</span></div>`).join('')}</div>
@@ -802,8 +814,8 @@
         <div class="ln gain"><span>سود خالص (${percent(t.margin)})</span><b class="num">${fa(t.profit)}</b></div>
         <div class="ln total"><span>قیمت اعلامی</span><b class="num">${fa(o.price)}</b></div></div>
       <div class="foot-actions">
-        ${o.synced ? '' : `<button class="btn" data-s="sync">${ic.cloud} ارسال به گوگل شیت</button>`}
-        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${ic.edit} ویرایش</button><button class="btn ghost" style="flex:1" data-s="order-message">ارسال اطلاعات</button></div>
+        ${final && !o.synced ? `<button class="btn" data-s="sync">${ic.cloud} ارسال به گوگل شیت</button>` : ''}
+        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${final ? 'ویرایش' : 'ویرایش و نهایی‌کردن'}</button><button class="btn ghost" style="flex:1" data-s="order-message">ارسال اطلاعات</button></div>
         <button class="btn ghost danger" data-s="del">${ic.trash} حذف سفارش</button></div>`;
     openSheet(html, (sh) => {
       sh.onclick = async (e) => {
@@ -896,7 +908,7 @@
   function orderPayload(o) {
     const t = savedTotals(o);
     return {
-      id: o.id, customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
+      id: o.id, status: o.status, customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
       date: jDate(o.createdAt, { year: 'numeric', month: '2-digit', day: '2-digit' }),
       createdAt: o.createdAt, markup: o.markup,
       flowers: o.flowers.map((x) => (x.per === 'bunch' ? { name: `${x.name} (بسته ${faD(x.size)}تایی)`, qty: x.qty, unit: x.unit } : { id: x.fid, name: x.name, qty: x.qty, unit: x.unit })),
@@ -911,6 +923,7 @@
     };
   }
   async function syncOrder(o, loud, accounting = false) {
+    if (!isFinalOrder(o)) return false;
     try {
       const action = accounting || o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
       await api(action, { order: orderPayload(o) });
@@ -924,8 +937,8 @@
     }
   }
   async function syncPending(loud, redraw = true) {
-    const pend = orders.filter((o) => !o.synced);
-    if (!pend.length) { if (loud) toast('همه‌ی سفارش‌ها در گوگل شیت هستند'); return; }
+    const pend = pendingOrders();
+    if (!pend.length) { if (loud) toast('سفارش نهاییِ در انتظار ارسال نداری'); return; }
     let ok = 0;
     for (const o of pend) if (await syncOrder(o, false)) ok++;
     if (loud) toast(ok === pend.length ? `${faD(ok)} سفارش ارسال شد` : `${faD(ok)} از ${faD(pend.length)} سفارش ارسال شد؛ بقیه بعداً`);
@@ -934,7 +947,7 @@
   async function syncAccounting(button, status = $('#s-transfer'), verified = false) {
     if (accountingBusy) return;
     accountingBusy = true;
-    const batch = [...orders];
+    const batch = orders.filter(isFinalOrder);
     const catalog = allFlowers();
     const savedPrices = catalog.flatMap((flower) => {
       const saved = prices[flower.id];
@@ -1002,7 +1015,7 @@
       $('#s-token').value = connection.token;
       status.textContent = 'اتصال برقرار است.';
       if (needsTransfer) {
-        orders.forEach((order) => { order.synced = false; });
+        orders.filter(isFinalOrder).forEach((order) => { order.synced = false; });
         saveOrders();
         await syncAccounting(button, status, true);
       } else {
@@ -1093,19 +1106,32 @@
       }
       case 'order-message': openOrderMessage({ ...draft, price: totals().price }); break;
       case 'import-message-template': $('#s-message-template').click(); break;
-      case 'save': {
-        if (!draft.flowers.length) { go(1); toast('حداقل یک گل انتخاب کن'); return; }
+      case 'save-quote':
+      case 'finalize-order': {
+        const final = b.dataset.a === 'finalize-order';
+        if (final && !draft.flowers.length) { go(1); toast('حداقل یک گل انتخاب کن'); return; }
         const t = totals();
-        draft.customer = draft.customer.trim();
-        draft.supplies = draft.supplies.filter((s) => s.unit || s.name);
-        Object.assign(draft, { cost: t.cost, price: t.price, profit: t.profit, synced: false, updatedAt: new Date().toISOString() });
-        const i = orders.findIndex((o) => o.id === draft.id);
-        if (i >= 0) orders[i] = draft; else orders.push(draft);
-        saveOrders();
-        const saved = draft;
-        b.disabled = true;
-        if (settings.scriptUrl) await syncOrder(saved, true); else toast('سفارش ذخیره شد');
+        const existing = orders.find((order) => order.id === draft.id);
+        const copyAsDraft = !final && existing && (isFinalOrder(existing) || existing.synced);
+        const now = new Date().toISOString();
+        const saved = {
+          ...draft, id: copyAsDraft ? uid() : draft.id, createdAt: copyAsDraft ? now : draft.createdAt,
+          customer: draft.customer.trim(), supplies: draft.supplies.filter((s) => s.unit || s.name),
+          cost: t.cost, price: t.price, profit: t.profit, status: final ? 'final' : 'draft',
+          synced: false, updatedAt: now,
+        };
+        const previous = orders;
+        orders = existing && !copyAsDraft
+          ? orders.map((order) => order.id === saved.id ? saved : order)
+          : [...orders, saved];
+        if (!saveOrders()) { orders = previous; return; }
         closeWizard();
+        if (final && settings.scriptUrl) {
+          await syncOrder(saved, true);
+          render();
+        } else {
+          toast(final ? 'سفارش نهایی روی گوشی ذخیره شد' : 'پیش‌نویس روی گوشی ذخیره شد');
+        }
         break;
       }
       case 'save-prices': {

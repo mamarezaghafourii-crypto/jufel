@@ -343,6 +343,8 @@ textarea.input { height: 88px; padding: 12px 16px; resize: none; line-height: 1.
 .rate-field .input[aria-invalid="true"] { border-color: var(--accent); }
 .manual-price { margin-top: 12px; }
 .order-message-button { margin-top: 2px; }
+.order-save-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; }
+.order-save-actions .btn { padding-inline: 8px; font-size: 14px; }
 .message-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .message-heading h3 { margin: 0; font-size: 19px; }
 .message-heading .icon-btn { flex: 0 0 auto; }

@@ -84,7 +84,9 @@ function doPost(e) {
     switch (body.action) {
       case 'ping': return json({ ok: true, accounting: true });
       case 'saveOrder':
-      case 'saveOrderPricing': return json(saveOrder(body.order));
+      case 'saveOrderPricing':
+        if (body.order?.status !== 'final') return json({ ok: false, error: 'order-not-final' });
+        return json(saveOrder(body.order));
       case 'getPrices': return json({ ok: true, prices: getPrices() });
       case 'savePrices': upsertPrices(body.prices || []); return json({ ok: true });
       default: return json({ ok: false, error: 'unknown-action' });
