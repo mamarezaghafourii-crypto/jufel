@@ -2,19 +2,28 @@
  * دفتر گل — اتصال به گوگل شیت
  * ------------------------------------------------------------
  * ۱. در گوگل شیت: Extensions ← Apps Script و این کد را جایگزین کن.
- * ۲. مقدار TOKEN را به یک رمز دلخواه تغییر بده (همان را در تنظیمات برنامه بنویس).
+ * ۲. در Project Settings → Script properties، رمز اتصال را در JUFEL_WEB_APP_TOKEN ذخیره کن.
  * ۳. یک بار تابع setup را Run کن تا برگه‌ها ساخته شوند.
  * ۴. Deploy ← New deployment ← Web app
  *      Execute as: Me   |   Who has access: Anyone
  *    آدرس Web App را در تنظیمات برنامه بچسبان.
  */
 
-const TOKEN = 'rose-1405';           // ← حتماً عوضش کن
 const ORDERS = 'سفارش‌ها';
 const PRICES = 'قیمت روز';
 
 const ORDER_HEAD = ['شناسه', 'تاریخ', 'سفارش‌دهنده', 'تلفن', 'زمان تحویل', 'هزینه گل', 'بسته‌بندی', 'ملزومات',
   'بهای تمام‌شده', 'درصد سود', 'سود', 'قیمت اعلامی', 'برگه پروژه', 'یادداشت', 'آخرین به‌روزرسانی'];
+const PRICING_COLUMNS = [
+  { key: 'snapp', title: 'مبلغ اسنپ', format: '#,##0' },
+  { key: 'directCost', title: 'جمع هزینه‌های مستقیم', format: '#,##0' },
+  { key: 'commissionRate', title: 'درصد کارمزد سایت', format: '0.00%' },
+  { key: 'commission', title: 'مبلغ کارمزد سایت', format: '#,##0' },
+  { key: 'holdingRate', title: 'درصد خواب پول', format: '0.00%' },
+  { key: 'holding', title: 'مبلغ خواب پول', format: '#,##0' },
+  { key: 'manualPrice', title: 'قیمت فروش دستی', format: '#,##0' },
+  { key: 'margin', title: 'حاشیه سود خالص', format: '0.00%' },
+];
 const PRICE_HEAD = ['شناسه', 'گل', 'قیمت خرید هر شاخه (تومان)', 'تاریخ به‌روزرسانی'];
 
 // ---------------------------------------------------------------
@@ -25,14 +34,16 @@ function doGet() {
 function doPost(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return json({ ok: false, error: 'bad-json' }); }
-  if (body.token !== TOKEN) return json({ ok: false, error: 'bad-token' });
+  const token = PropertiesService.getScriptProperties().getProperty('JUFEL_WEB_APP_TOKEN');
+  if (!token || body.token !== token) return json({ ok: false, error: 'bad-token' });
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     switch (body.action) {
       case 'ping': return json({ ok: true });
-      case 'saveOrder': return json(saveOrder(body.order));
+      case 'saveOrder':
+      case 'saveOrderPricing': return json(saveOrder(body.order));
       case 'getPrices': return json({ ok: true, prices: getPrices() });
       case 'savePrices': upsertPrices(body.prices || []); return json({ ok: true });
       default: return json({ ok: false, error: 'unknown-action' });
@@ -52,11 +63,18 @@ function json(o) {
 //  راه‌اندازی اولیه: ساخت برگه‌ها و فهرست گل‌ها
 // ---------------------------------------------------------------
 function setup() {
-  ordersSheet_();
-  const sh = pricesSheet_();
-  if (sh.getLastRow() < 2) {
-    const rows = FLOWER_LIST.map(([id, name]) => [id, name, '', '']);
-    sh.getRange(2, 1, rows.length, 4).setValues(rows);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    pricingColumns_(ordersSheet_());
+    const sh = pricesSheet_();
+    if (sh.getLastRow() < 2) {
+      const rows = FLOWER_LIST.map(([id, name]) => [id, name, '', '']);
+      sh.getRange(2, 1, rows.length, 4).setValues(rows);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
   }
   SpreadsheetApp.getActiveSpreadsheet().toast('برگه‌ها آماده‌اند');
 }
@@ -75,6 +93,26 @@ function ordersSheet_() {
     sh.setColumnWidth(3, 160); sh.setColumnWidth(13, 170); sh.setColumnWidth(14, 220);
   }
   return sh;
+}
+
+function pricingColumns_(sh) {
+  const lastColumn = Math.max(sh.getLastColumn(), ORDER_HEAD.length);
+  const headers = sh.getRange(1, 1, 1, lastColumn).getDisplayValues()[0];
+  const missing = PRICING_COLUMNS.filter(({ title }) => !headers.includes(title));
+  if (missing.length) {
+    const extra = lastColumn + missing.length - sh.getMaxColumns();
+    if (extra > 0) sh.insertColumnsAfter(sh.getMaxColumns(), extra);
+    sh.getRange(1, lastColumn + 1, 1, missing.length)
+      .setValues([missing.map(({ title }) => title)])
+      .setFontWeight('bold').setBackground('#2B1A2F').setFontColor('#FFFFFF');
+    missing.forEach(({ title, format }, index) => {
+      const column = lastColumn + 1 + index;
+      headers.push(title);
+      sh.getRange(2, column, sh.getMaxRows() - 1, 1).setNumberFormat(format);
+      sh.setColumnWidth(column, 150);
+    });
+  }
+  return PRICING_COLUMNS.map(({ key, title }) => ({ key, column: headers.indexOf(title) + 1 }));
 }
 
 function pricesSheet_() {
@@ -100,6 +138,21 @@ function pricesSheet_() {
 function saveOrder(o) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sum = ordersSheet_();
+  const columns = pricingColumns_(sum);
+  const t = o.totals;
+  const details = o.pricing || {};
+  const commission = details.commission ?? 0;
+  const holding = details.holding ?? 0;
+  const pricing = {
+    snapp: details.snapp ?? 0,
+    directCost: t.cost - commission - holding,
+    commissionRate: details.commissionRate ?? 0,
+    commission,
+    holdingRate: details.holdingRate ?? 0,
+    holding,
+    manualPrice: details.manualPrice ?? '',
+    margin: details.margin ?? (t.price > 0 ? t.profit / t.price : ''),
+  };
   const ids = sum.getLastRow() > 1 ? sum.getRange(2, 1, sum.getLastRow() - 1, 1).getValues().map((r) => String(r[0])) : [];
   const idx = ids.indexOf(o.id);
   const rowNum = idx >= 0 ? idx + 2 : sum.getLastRow() + 1;
@@ -111,22 +164,23 @@ function saveOrder(o) {
     sheetName = uniqueName_(ss, clean_(o.customer + ' ' + String(o.date).replace(/\//g, '-')));
     sh = ss.insertSheet(sheetName);
   }
-  writeProject_(sh, o);
+  writeProject_(sh, o, pricing);
 
-  const t = o.totals;
   const link = '=HYPERLINK("#gid=' + sh.getSheetId() + '","' + sheetName.replace(/"/g, '') + '")';
   const row = [o.id, o.date, o.customer, o.phone || '', o.due || '', t.flowers, t.packs, t.supplies,
-    t.cost, o.markup / 100, t.profit, t.price, link, o.note || '', new Date()];
+    t.cost, pricing.manualPrice === '' ? o.markup / 100 : '', t.profit, t.price, link, o.note || '', new Date()];
   sum.getRange(rowNum, 1, 1, row.length).setValues([row]);
+  columns.forEach(({ key, column }) => sum.getRange(rowNum, column).setValue(pricing[key]));
   sum.getRange(rowNum, 10).setNumberFormat('0%');
   sum.getRange(rowNum, 15).setNumberFormat('yyyy/mm/dd hh:mm');
 
   // قیمت خرید گل‌های این سفارش، قیمت روز هم می‌شود
   upsertPrices((o.flowers || []).filter((f) => f.id).map((f) => ({ id: f.id, name: f.name, price: f.unit, date: o.createdAt })));
+  SpreadsheetApp.flush();
   return { ok: true, sheet: sheetName };
 }
 
-function writeProject_(sh, o) {
+function writeProject_(sh, o, pricing) {
   sh.clear();
   sh.setRightToLeft(true);
   const t = o.totals;
@@ -144,20 +198,27 @@ function writeProject_(sh, o) {
   (o.supplies || []).forEach((x) => rows.push(['ملزومات', x.name, x.qty, x.unit, x.qty * x.unit]));
   if (rows.length) sh.getRange(start + 1, 1, rows.length, 5).setValues(rows);
 
-  let r = start + rows.length + 2;
+  const r = start + rows.length + 2;
   const tot = [
     ['', 'جمع گل‌ها', '', '', t.flowers],
     ['', 'جمع بسته‌بندی', '', '', t.packs],
     ['', 'جمع ملزومات', '', '', t.supplies],
+    ['', 'مبلغ اسنپ', '', '', pricing.snapp],
+    ['', 'جمع هزینه‌های مستقیم', '', '', pricing.directCost],
+    ['', 'کارمزد سایت', pricing.commissionRate, '', pricing.commission],
+    ['', 'خواب پول', pricing.holdingRate, '', pricing.holding],
     ['', 'بهای تمام‌شده', '', '', t.cost],
-    ['', 'سود (' + o.markup + '٪)', '', '', t.profit],
-    ['', 'قیمت اعلامی به مشتری', '', '', t.price],
+    ['', 'سود خالص', pricing.margin, '', t.profit],
+    ['', pricing.manualPrice === '' ? 'قیمت اعلامی به مشتری' : 'قیمت فروش دستی به مشتری', '', '', t.price],
   ];
   sh.getRange(r, 1, tot.length, 5).setValues(tot);
-  sh.getRange(r + 3, 2, 1, 4).setFontWeight('bold');
-  sh.getRange(r + 4, 2, 1, 4).setFontColor('#2E6A45').setFontWeight('bold');
-  sh.getRange(r + 5, 1, 1, 5).setFontWeight('bold').setFontSize(13).setBackground('#DCC29A');
-  sh.getRange(start + 1, 3, rows.length + tot.length + 2, 3).setNumberFormat('#,##0');
+  const priceRow = r + tot.length - 1;
+  sh.getRange(priceRow - 2, 2, 1, 4).setFontWeight('bold');
+  sh.getRange(priceRow - 1, 2, 1, 4).setFontColor('#2E6A45').setFontWeight('bold');
+  sh.getRange(priceRow, 1, 1, 5).setFontWeight('bold').setFontSize(13).setBackground('#DCC29A');
+  sh.getRange(start + 1, 3, priceRow - start, 3).setNumberFormat('#,##0');
+  sh.getRange(r + 5, 3, 2, 1).setNumberFormat('0.00%');
+  sh.getRange(priceRow - 1, 3).setNumberFormat('0.00%');
   sh.setColumnWidth(1, 90); sh.setColumnWidth(2, 220); sh.setColumnWidth(3, 70); sh.setColumnWidth(4, 130); sh.setColumnWidth(5, 130);
 }
 
