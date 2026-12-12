@@ -319,7 +319,7 @@
       <div class="field"><span>گرد کردن قیمت نهایی (رو به بالا)</span><div class="seg" id="s-round">
         ${[[0, 'بدون'], [1000, '۱ هزار'], [10000, '۱۰ هزار'], [50000, '۵۰ هزار']].map(([v, l]) => `<button data-v="${v}" aria-pressed="${Number(settings.round) === v}">${l}</button>`).join('')}
       </div></div>
-      <label class="field" style="margin:0"><span>نام فروشگاه (پایین متن پیام به مشتری)</span><input class="input" id="s-shop" value="${esc(settings.shopName)}" placeholder="اختیاری"></label>
+      <label class="field" style="margin:0"><span>نام فروشگاه</span><input class="input" id="s-shop" value="${esc(settings.shopName)}" placeholder="اختیاری"></label>
     </section>
     <section class="card"><h2>متن پیام مشتری</h2>
       <p>${isCompleteMessageTemplate(messageTemplate) ? 'قالب کامل پیام روی همین دستگاه ذخیره شده است.' : 'فایل متن کامل ژوفل را یک‌بار وارد کن.'}</p>
@@ -825,40 +825,31 @@
 
   // ---------- متن مشتری ----------
   const MESSAGE_AMOUNT = '{مبلغ_نهایی}';
-  const DEFAULT_MESSAGE = `سلام 🌸
-
-خیلی خوشحالیم که قراره با گل‌های ما، حسِ خوب رو به عزیزانت هدیه بدی.
-
-برای اینکه سفارشت رو سریع و دقیق ثبت کنیم، ممنون میشم این موارد رو برامون پر کنی
-
-👤 نام و شماره تماس گیرنده:
-
-📍 آدرس دقیق:
-
-⏰ تاریخ و بازه زمانی مورد نظر برای آماده سازی کار:
-
-متن کارت پستال *: (در صورت سفارش مبلغ ۱۵۰ تومان به هزینه اضافه میشود)
-
-مبلغ سفارش با احترام 🙏🏻: ${MESSAGE_AMOUNT}`;
 
   function isCompleteMessageTemplate(template) {
     return typeof template === 'string' && template.includes(MESSAGE_AMOUNT) &&
       /^\s*\d{4}(?:[ -]?\d{4}){3}(?=\s|💳|$)/mu.test(toEn(template));
   }
 
+  function saveMessageTemplate(text) {
+    const template = text.length <= 32768 && !text.includes(MESSAGE_AMOUNT)
+      ? text.replace(/^(مبلغ سفارش با احترام[ \t]*(?:🙏🏻)?[ \t]*[:：])(?=[ \t]*\r?$)/mu, `$1 ${MESSAGE_AMOUNT}`)
+      : text;
+    if (template.length > 32768 || !isCompleteMessageTemplate(template)) {
+      toast('متن کامل باید شامل شمارهٔ کارت و خط مبلغ سفارش باشد');
+      return false;
+    }
+    if (!store.set('customer-message-template', template)) return false;
+    messageTemplate = template;
+    toast('متن کامل ذخیره شد');
+    return true;
+  }
+
   async function importMessageTemplate(input) {
     const file = input.files[0];
     if (!file) return false;
     try {
-      const template = file.size <= 32768 ? await file.text() : '';
-      if (!isCompleteMessageTemplate(template)) {
-        toast('فایل متن کامل ژوفل را انتخاب کن');
-        return false;
-      }
-      if (!store.set('customer-message-template', template)) return false;
-      messageTemplate = template;
-      toast('متن کامل ذخیره شد');
-      return true;
+      return saveMessageTemplate(file.size <= 32768 ? await file.text() : '');
     } catch {
       toast('خواندن فایل ممکن نبود');
       return false;
@@ -867,10 +858,38 @@
     }
   }
 
+  function openMessageSetup(order) {
+    openSheet(`<div class="message-heading"><h3>قالب پیام ${esc(settings.shopName)}</h3>
+        <button class="icon-btn" data-s="close-message" aria-label="بستن پیام">${ic.close}</button></div>
+      <p class="message-detail">متن تأییدشدهٔ شامل شمارهٔ کارت را یک‌بار در همین دستگاه ذخیره کن.</p>
+      <label class="field"><span>متن کامل پیام</span><textarea class="input" id="m-template-text" placeholder="متن پیام را اینجا بچسبان"></textarea></label>
+      <input id="m-message-template" type="file" accept=".txt,text/plain" hidden>
+      <div class="message-actions">
+        <button class="btn ghost" data-s="import-message">بارگذاری فایل متن</button>
+        <button class="btn" data-s="save-message-template">ذخیرهٔ متن</button>
+      </div>`, (sh) => {
+      sh.scrollTop = 0;
+      const input = $('#m-message-template', sh);
+      input.addEventListener('change', async () => {
+        if (await importMessageTemplate(input) && sh.classList.contains('open') && sh.contains(input)) {
+          openOrderMessage(order);
+        }
+      });
+      sh.onclick = (e) => {
+        const action = e.target.closest('[data-s]')?.dataset.s;
+        if (action === 'close-message') closeSheet();
+        if (action === 'import-message') input.click();
+        if (action === 'save-message-template' && saveMessageTemplate($('#m-template-text', sh).value)) openOrderMessage(order);
+      };
+    });
+  }
+
   function openOrderMessage(order) {
-    const ready = isCompleteMessageTemplate(messageTemplate);
-    const body = ready ? messageTemplate : [DEFAULT_MESSAGE, settings.shopName].filter(Boolean).join('\n\n');
-    const text = body.replaceAll(MESSAGE_AMOUNT, `${fa(order.price)} تومان`);
+    if (!isCompleteMessageTemplate(messageTemplate)) {
+      openMessageSetup(order);
+      return;
+    }
+    const text = messageTemplate.replaceAll(MESSAGE_AMOUNT, `${fa(order.price)} تومان`);
     const number = toEn(order.phone).replace(/[\s().\-\u200e\u200f]/g, '').replace(/^00/, '+');
     const hasNumber = /^\+?\d{7,15}$/.test(number);
     const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
@@ -880,32 +899,23 @@
         <button class="icon-btn" data-s="close-message" aria-label="بستن پیام">${ic.close}</button></div>
       <p class="message-detail">مبلغ نهایی <b class="num">${fa(order.price)}</b> تومان</p>
       ${hasNumber ? `<p class="message-detail">شمارهٔ مشتری <bdi dir="ltr">${esc(number)}</bdi></p>` : '<p class="message-detail">برای پیامک، شمارهٔ تماس مشتری را در سفارش وارد کن.</p>'}
-      ${ready ? '' : `<p class="message-detail">برای کپی یا پیامک، یک‌بار فایل متن کامل ژوفل را وارد کن.</p>
-        <input id="m-message-template" type="file" accept=".txt,text/plain" hidden>
-        <button class="btn ghost block order-message-button" data-s="import-message">بارگذاری متن کامل</button>`}
       <textarea class="input message-preview" aria-label="متن پیام سفارش" readonly>${esc(text)}</textarea>
       <div class="message-actions">
-        <button class="btn ghost" data-s="copy-message" ${ready ? '' : 'disabled'}>${ic.copy} کپی متن</button>
-        ${ready && hasNumber ? `<a class="btn" href="${esc(sms)}">ارسال پیامک</a>` : '<button class="btn" disabled>ارسال پیامک</button>'}
+        <button class="btn ghost" data-s="copy-message">${ic.copy} کپی متن</button>
+        ${hasNumber ? `<a class="btn" href="${esc(sms)}">ارسال پیامک</a>` : '<button class="btn" disabled>ارسال پیامک</button>'}
       </div>`;
     openSheet(html, (sh) => {
       sh.scrollTop = 0;
-      const input = $('#m-message-template', sh);
-      input?.addEventListener('change', async () => {
-        if (await importMessageTemplate(input) && sh.classList.contains('open') && sh.contains(input)) {
-          openOrderMessage(order);
-        }
-      });
+      const preview = $('.message-preview', sh);
+      requestAnimationFrame(() => { preview.scrollTop = preview.scrollHeight; });
       sh.onclick = async (e) => {
         const action = e.target.closest('[data-s]')?.dataset.s;
         if (action === 'close-message') closeSheet();
-        if (action === 'import-message') input?.click();
-        if (action !== 'copy-message' || !ready) return;
+        if (action !== 'copy-message') return;
         try {
           await navigator.clipboard.writeText(text);
           toast('متن پیام کپی شد');
         } catch {
-          const preview = $('.message-preview', sh);
           preview.focus();
           preview.select();
           toast('متن انتخاب شد؛ گزینهٔ کپی را بزن');
