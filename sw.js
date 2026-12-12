@@ -1,4 +1,4 @@
-const CACHE = 'jufel-v17';
+const CACHE = 'jufel-v18';
 const APP_FILES = ['./', 'index.html', 'styles.css', 'app.js', 'pricing.js', 'market.js',
   'market-config.js', 'flowers.js', 'manifest.webmanifest'];
 const ASSETS = [...APP_FILES, 'fonts/Vazirmatn.woff2', 'icons/apple-touch-icon.png',

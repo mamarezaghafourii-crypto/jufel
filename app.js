@@ -8,7 +8,7 @@
   const market = window.JufelMarket;
   const previewFeed = window.JUFEL_PREVIEW_FEED;
   const marketInterval = 5 * 60 * 1000;
-  const appVersion = 17;
+  const appVersion = 18;
   const jufelSheet = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
   const previousJufelSheet = 'https://script.google.com/macros/s/AKfycbwIf0VFshsdYHCE4WXPoEVgQ17ToFepSSLDjbVWhKNEK8pgCbE/exec';
   const accountingRelay = 'https://accounting-relay-production.up.railway.app/accounting';
@@ -338,6 +338,7 @@
       <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
       <button class="link" data-a="pair-accounting-ios">مسیر جایگزین آیفون</button>
       <button class="link" data-a="sync-workspace" ${settings.sharedOrders ? '' : 'hidden'}>به‌روزرسانی سفارش‌ها و قیمت‌ها</button>
+      <div class="status" id="s-live" role="status">${liveWorkspaceReady ? 'همگام‌سازی زنده فعال است.' : ''}</div>
       <div class="status" id="s-status" role="status">${settings.scriptUrl ? 'آدرس اتصال روی این دستگاه ذخیره شده است.' : ''}</div>
       <a class="link" id="s-connection-check" target="_blank" rel="noopener noreferrer" hidden>آزمایش باز شدن وب‌اپ گوگل</a>
       <details class="accounting-advanced"><summary>اتصال دستی</summary>
@@ -652,7 +653,9 @@
   // ==========================================================
   //  باتم‌شیت‌ها
   // ==========================================================
+  let viewedOrderId = '';
   function openSheet(html, onBind) {
+    viewedOrderId = '';
     const sh = $('#sheet');
     sh.innerHTML = '<div class="grab"></div>' + html;
     $('#scrim').classList.add('open');
@@ -660,6 +663,7 @@
     if (onBind) onBind(sh);
   }
   function closeSheet() {
+    viewedOrderId = '';
     $('#scrim').classList.remove('open');
     $('#sheet').classList.remove('open');
     if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
@@ -833,6 +837,7 @@
         }
       };
     });
+    viewedOrderId = id;
   }
 
   // ---------- متن مشتری ----------
@@ -983,6 +988,7 @@
     if (!connection.scriptUrl) throw new Error('no-url');
     const request = { action, token: connection.token, ...payload };
     const viaRelay = googleDeploymentUrl(connection.scriptUrl) === jufelSheet;
+    if (viaRelay) request.liveClient = liveWorkspaceClient;
     if (!viaRelay && connection.accountingTransport === 'google-form') {
       const endpoint = googleDeploymentUrl(connection.scriptUrl);
       if (!endpoint) throw new Error('connect-access');
@@ -1137,8 +1143,14 @@
     }
     if (!changed) return;
     const all = [...merged.values()];
-    if (store.set('orders', all)) orders = all;
-    if (tab === 'orders' && !draft && !$('#sheet').classList.contains('open')) render();
+    const viewed = orders.find((order) => order.id === viewedOrderId);
+    if (!store.set('orders', all)) return;
+    orders = all;
+    if (tab === 'orders' && !draft) render();
+    if (viewed && merged.get(viewed.id) !== viewed) {
+      if (merged.has(viewed.id)) orderSheet(viewed.id);
+      else closeSheet();
+    }
   }
 
   async function readWorkspaceOrders() {
@@ -1188,9 +1200,12 @@
   }
 
   let workspaceSync;
+  let refreshWorkspaceAgain = false;
+  let lastWorkspaceSync = 0;
   async function syncWorkspace(loud = false, duringPairing = false) {
     if (!settings.sharedOrders || !settings.scriptUrl || (connectingAccounting && !duringPairing)) return;
     if (workspaceSync) return workspaceSync;
+    lastWorkspaceSync = Date.now();
     workspaceSync = (async () => {
       try {
         for (const [id, updatedAt] of Object.entries(removedDrafts)) {
@@ -1211,7 +1226,13 @@
       }
     })();
     try { return await workspaceSync; }
-    finally { workspaceSync = null; }
+    finally {
+      workspaceSync = null;
+      if (refreshWorkspaceAgain) {
+        refreshWorkspaceAgain = false;
+        if (!document.hidden) syncWorkspace();
+      }
+    }
   }
 
   async function resumeWorkspace() {
@@ -1225,10 +1246,110 @@
         }
       } catch { /* Leave locally saved data available. */ }
     }
-    if (settings.sharedOrders) return syncWorkspace();
+    if (settings.sharedOrders) {
+      openWorkspaceLive();
+      return syncWorkspace();
+    }
     await syncPending(false);
     await syncSavedPrices().catch(() => {});
     await pullPrices(false);
+  }
+
+  const liveWorkspaceClient = uid();
+  let liveWorkspaceReady = false;
+  let liveWorkspaceController = null;
+  let liveWorkspaceRetry = null;
+  let liveWorkspaceDelay = 1000;
+
+  function canOpenWorkspaceLive() {
+    return settings.sharedOrders && settings.token && !document.hidden && navigator.onLine &&
+      googleDeploymentUrl(settings.scriptUrl) === jufelSheet && typeof ReadableStream !== 'undefined';
+  }
+
+  function setWorkspaceLiveReady(ready) {
+    liveWorkspaceReady = ready;
+    const status = $('#s-live');
+    if (status) status.textContent = ready ? 'همگام‌سازی زنده فعال است.' : '';
+  }
+
+  function stopWorkspaceLive() {
+    clearTimeout(liveWorkspaceRetry);
+    liveWorkspaceRetry = null;
+    const running = liveWorkspaceController;
+    liveWorkspaceController = null;
+    running?.abort();
+    liveWorkspaceDelay = 1000;
+    setWorkspaceLiveReady(false);
+  }
+
+  function handleWorkspaceEvent(frame) {
+    const lines = frame.split('\n');
+    const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
+    if (event === 'ready') {
+      setWorkspaceLiveReady(true);
+      liveWorkspaceDelay = 1000;
+      if (workspaceSync) refreshWorkspaceAgain = true;
+      else syncWorkspace();
+    } else if (event === 'order') {
+      const payload = lines.find((line) => line.startsWith('data: '))?.slice(6);
+      if (payload) mergeWorkspaceOrders([JSON.parse(payload)]);
+    } else if (event === 'prices') {
+      pullPrices(false);
+    }
+  }
+
+  async function readWorkspaceLive(controller) {
+    let deadline;
+    const watch = () => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => controller.abort(), 40000);
+    };
+    watch();
+    try {
+      const reply = await fetch(accountingRelay + '/events', {
+        method: 'POST', credentials: 'omit', redirect: 'error', signal: controller.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ token: settings.token, liveClient: liveWorkspaceClient }),
+      });
+      if (!reply.ok || !reply.body || !reply.headers.get('Content-Type')?.startsWith('text/event-stream')) return;
+      const reader = reply.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || controller.signal.aborted) return;
+          watch();
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf('\n\n');
+          while (boundary >= 0) {
+            handleWorkspaceEvent(buffer.slice(0, boundary));
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf('\n\n');
+          }
+          if (buffer.length > 512 * 1024) return;
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+    } finally { clearTimeout(deadline); }
+  }
+
+  function openWorkspaceLive() {
+    if (!canOpenWorkspaceLive() || liveWorkspaceController || liveWorkspaceRetry) return;
+    const controller = new AbortController();
+    liveWorkspaceController = controller;
+    readWorkspaceLive(controller).catch(() => {}).finally(() => {
+      if (liveWorkspaceController !== controller) return;
+      liveWorkspaceController = null;
+      setWorkspaceLiveReady(false);
+      if (!canOpenWorkspaceLive()) return;
+      liveWorkspaceRetry = setTimeout(() => {
+        liveWorkspaceRetry = null;
+        openWorkspaceLive();
+      }, liveWorkspaceDelay);
+      liveWorkspaceDelay = Math.min(15000, liveWorkspaceDelay * 2);
+    });
   }
 
   async function syncAccounting(button, status = $('#s-transfer'), verified = false) {
@@ -1333,6 +1454,7 @@
         status.textContent = 'ذخیرهٔ اتصال روی این دستگاه انجام نشد.';
         return;
       }
+      stopWorkspaceLive();
       Object.assign(settings, updatedSettings);
       $('#s-accounting-code').value = '';
       $('#s-url').value = connection.scriptUrl;
@@ -1350,6 +1472,7 @@
         if (!received) status.textContent = 'اتصال برقرار شد. دریافت سفارش‌های آنلاین کامل نشد.';
         const syncButton = $('[data-a="sync-workspace"]');
         if (syncButton) syncButton.hidden = false;
+        openWorkspaceLive();
       } else {
         await pullPrices(false);
       }
@@ -1593,7 +1716,17 @@
     window.addEventListener('online', () => refreshMarket(true));
   }
   window.addEventListener('online', resumeWorkspace);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeWorkspace(); });
-  setInterval(() => { if (!document.hidden && settings.sharedOrders) syncWorkspace(); }, 60000);
+  window.addEventListener('offline', stopWorkspaceLive);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopWorkspaceLive();
+    else resumeWorkspace();
+  });
+  window.addEventListener('pagehide', stopWorkspaceLive);
+  window.addEventListener('pageshow', openWorkspaceLive);
+  setInterval(() => {
+    if (document.hidden || !navigator.onLine || !settings.sharedOrders) return;
+    const interval = canOpenWorkspaceLive() && !liveWorkspaceReady ? 10000 : 60000;
+    if (Date.now() - lastWorkspaceSync >= interval) syncWorkspace();
+  }, 10000);
   if (!previewFeed && 'serviceWorker' in navigator && location.protocol !== 'file:') startAppUpdates();
 })();
