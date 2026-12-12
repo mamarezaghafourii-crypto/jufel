@@ -8,6 +8,7 @@
   const market = window.JufelMarket;
   const previewFeed = window.JUFEL_PREVIEW_FEED;
   const marketInterval = 5 * 60 * 1000;
+  const appVersion = 16;
   const jufelSheet = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
   const accountingRelay = 'https://accounting-relay-production.up.railway.app/accounting';
 
@@ -328,7 +329,7 @@
       <input id="s-message-template" type="file" accept=".txt,text/plain" hidden>
       <button class="btn ghost block" data-a="import-message-template">بارگذاری فایل متن</button>
     </section>
-    <section class="card"><h2>گوگل شیت</h2><p>کد اتصال را از منوی «ژوفل» در شیت بردار و اینجا وارد کن.</p>
+    <section class="card"><h2>گوگل شیت</h2><p>کد اتصال را از منوی «ژوفل» در شیت بردار و اینجا وارد کن. <span>نسخهٔ اپ ${faD(appVersion)}</span></p>
       <label class="field"><span>کد اتصال</span><textarea class="input" id="s-accounting-code" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
       <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
       <button class="link" data-a="pair-accounting-ios">مسیر جایگزین آیفون</button>
@@ -1002,6 +1003,7 @@
           body: JSON.stringify(request),
         });
       } catch {
+        if (viaRelay) throw new Error(ctrl.signal.aborted ? 'relay-timeout' : 'relay-network');
         throw new Error(ctrl.signal.aborted ? 'connect-timeout' : 'connect-network');
       }
       if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'connect-access' : 'connect-http');
@@ -1174,15 +1176,17 @@
         'bad-token': 'رمز اتصال پذیرفته نشد. از منوی ژوفل در شیت دوباره کد بگیر.',
         'no-url': 'آدرس Web App را وارد کن.',
         'connect-network': 'کد خوانده شد، اما اپ از این دستگاه نتوانست به وب‌اپ گوگل برسد.',
-        'connect-timeout': 'کد خوانده شد، اما پاسخ گوگل به‌موقع نرسید.',
+        'connect-timeout': 'گرفتن پاسخ از وب‌اپ گوگل به‌موقع کامل نشد.',
         'connect-access': 'گوگل دسترسی اپ به این استقرار را رد کرد.',
         'connect-http': 'وب‌اپ گوگل با خطای سرور پاسخ داد.',
         'connect-response': 'گوگل صفحه‌ای به‌جای پاسخ اتصال برگرداند.',
+        'relay-network': 'آیفون نتوانست به مسیر واسط اتصال ژوفل برسد.',
+        'relay-timeout': 'مسیر واسط اتصال ژوفل به‌موقع به آیفون پاسخ نداد.',
         'unsupported-sheet': 'گوگل پاسخ داد، اما این آدرس از اتصال حسابداری ژوفل پشتیبانی نمی‌کند.',
       };
       if (connection.accountingTransport === 'relay') {
-        messages['connect-network'] = 'ارتباط مسیر آیفون با گوگل برقرار نشد. دوباره تلاش کن.';
-        messages['connect-timeout'] = 'پاسخ گوگل از مسیر آیفون به‌موقع نرسید. دوباره تلاش کن.';
+        messages['connect-network'] = 'مسیر واسط ژوفل در دسترس است، اما ارتباط آن با گوگل برقرار نشد.';
+        messages['connect-timeout'] = 'مسیر واسط ژوفل در دسترس است، اما گوگل به آن به‌موقع پاسخ نداد.';
       }
       status.textContent = messages[error.message] || 'سرور اتصال را تأیید نکرد.';
       const endpoint = googleDeploymentUrl(connection.scriptUrl);
@@ -1331,9 +1335,15 @@
   })();
 
   // ---------- به‌روزرسانی برنامه در زمان مناسب ----------
+  function editingConnection() {
+    if (tab !== 'settings') return false;
+    return Boolean($('#s-accounting-code').value.trim()) ||
+      $('#s-url').value.trim() !== settings.scriptUrl || $('#s-token').value.trim() !== settings.token;
+  }
+
   function applyAppUpdate() {
     if (!pendingAppUpdate || reloadingApp || document.hidden || draft || $('#sheet').classList.contains('open') ||
-      tab === 'settings' || sheetRequests || Object.keys(dirtyPrices).length) return;
+      editingConnection() || connectingAccounting || accountingBusy || sheetRequests || Object.keys(dirtyPrices).length) return;
     reloadingApp = true;
     location.reload();
   }

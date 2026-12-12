@@ -1,4 +1,4 @@
-const CACHE = 'jufel-v15';
+const CACHE = 'jufel-v16';
 const APP_FILES = ['./', 'index.html', 'styles.css', 'app.js', 'pricing.js', 'market.js',
   'market-config.js', 'flowers.js', 'manifest.webmanifest'];
 const ASSETS = [...APP_FILES, 'fonts/Vazirmatn.woff2', 'icons/apple-touch-icon.png',
@@ -6,9 +6,22 @@ const ASSETS = [...APP_FILES, 'fonts/Vazirmatn.woff2', 'icons/apple-touch-icon.p
 const paths = new Map(ASSETS.map((file) => [new URL(file, self.registration.scope).pathname, file]));
 let shellRefresh = null;
 
+function fetchRelease(file, cacheMode) {
+  const url = new URL(file, self.registration.scope);
+  url.searchParams.set('jufel-release', CACHE);
+  return fetch(url, { cache: cacheMode });
+}
+
 self.addEventListener('install', (event) => {
-  const requests = ASSETS.map((file) => new Request(file, { cache: 'reload' }));
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.all(APP_FILES.map(async (file) => {
+      const response = await fetchRelease(file, 'reload');
+      if (!response.ok) throw new Error('Shell install failed');
+      await cache.put(file, response);
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -21,7 +34,7 @@ async function refreshShell() {
   const cache = await caches.open(CACHE);
   const versions = await Promise.all(APP_FILES.map(async (file) => {
     const [saved, response] = await Promise.all([
-      cache.match(file), fetch(file, { cache: 'no-cache' }),
+      cache.match(file), fetchRelease(file, 'no-cache'),
     ]);
     if (!response.ok) throw new Error('Shell refresh failed');
     const changed = !saved || await saved.text() !== await response.clone().text();
@@ -47,6 +60,12 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     if (APP_FILES.includes(file)) await shellRefresh;
     const cache = await caches.open(CACHE);
-    return await cache.match(file) || fetch(event.request);
+    const saved = await cache.match(file);
+    if (saved) return saved;
+    const response = await fetch(event.request);
+    if (response.ok && !APP_FILES.includes(file)) {
+      try { await cache.put(file, response.clone()); } catch { /* Continue without the cached asset. */ }
+    }
+    return response;
   })());
 });
