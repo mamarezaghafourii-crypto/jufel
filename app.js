@@ -8,6 +8,8 @@
   const market = window.JufelMarket;
   const previewFeed = window.JUFEL_PREVIEW_FEED;
   const marketInterval = 5 * 60 * 1000;
+  const jufelSheet = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
+  const accountingRelay = 'https://accounting-relay-production.up.railway.app/accounting';
 
   // ---------- ذخیره‌سازی محلی ----------
   const KEY = previewFeed ? 'golbook-preview.' : 'golbook.';
@@ -985,14 +987,17 @@
         if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
       }
     }
+    const viaRelay = connection.accountingTransport === 'relay';
+    const endpoint = viaRelay ? accountingRelay : connection.scriptUrl;
+    if (viaRelay && googleDeploymentUrl(connection.scriptUrl) !== jufelSheet) throw new Error('connect-access');
     const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), action === 'ping' ? 30000 : 20000);
+    const to = setTimeout(() => ctrl.abort(), viaRelay ? 35000 : action === 'ping' ? 30000 : 20000);
     sheetRequests++;
     try {
       let response;
       try {
-        response = await fetch(connection.scriptUrl, {
-          method: 'POST', redirect: 'follow', credentials: 'omit', signal: ctrl.signal,
+        response = await fetch(endpoint, {
+          method: 'POST', redirect: viaRelay ? 'error' : 'follow', credentials: 'omit', signal: ctrl.signal,
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // بدون preflight
           body: JSON.stringify(request),
         });
@@ -1120,13 +1125,17 @@
         return;
       }
     }
-    connection.accountingTransport = useGoogleForm ||
-      (settings.scriptUrl === connection.scriptUrl && settings.accountingTransport === 'google-form')
-      ? 'google-form' : 'fetch';
+    const previousTransport = settings.scriptUrl === connection.scriptUrl && settings.accountingTransport;
+    if (googleDeploymentUrl(connection.scriptUrl) === jufelSheet && (pairing || previousTransport === 'relay')) {
+      connection.accountingTransport = 'relay';
+    } else {
+      connection.accountingTransport = useGoogleForm || previousTransport === 'google-form' ? 'google-form' : 'fetch';
+    }
     connectingAccounting = true;
     const buttons = document.querySelectorAll('[data-a="pair-accounting"], [data-a="pair-accounting-ios"], [data-a="test-conn"]');
     buttons.forEach((action) => { action.disabled = true; });
-    status.textContent = 'در حال بررسی اتصال…';
+    status.textContent = connection.accountingTransport === 'relay'
+      ? 'در حال بررسی اتصال از مسیر سازگار با آیفون…' : 'در حال بررسی اتصال…';
     try {
       let result;
       try {
@@ -1171,6 +1180,10 @@
         'connect-response': 'گوگل صفحه‌ای به‌جای پاسخ اتصال برگرداند.',
         'unsupported-sheet': 'گوگل پاسخ داد، اما این آدرس از اتصال حسابداری ژوفل پشتیبانی نمی‌کند.',
       };
+      if (connection.accountingTransport === 'relay') {
+        messages['connect-network'] = 'ارتباط مسیر آیفون با گوگل برقرار نشد. دوباره تلاش کن.';
+        messages['connect-timeout'] = 'پاسخ گوگل از مسیر آیفون به‌موقع نرسید. دوباره تلاش کن.';
+      }
       status.textContent = messages[error.message] || 'سرور اتصال را تأیید نکرد.';
       const endpoint = googleDeploymentUrl(connection.scriptUrl);
       if (endpoint && /^connect-/.test(error.message)) {
