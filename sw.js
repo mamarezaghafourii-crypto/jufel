@@ -1,5 +1,5 @@
 // نسخه را با هر تغییر در فایل‌ها یکی بالا ببر تا آیفون نسخه‌ی تازه را بگیرد
-const CACHE = 'jufel-v9';
+const CACHE = 'jufel-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'pricing.js', 'market.js', 'market-config.js', 'flowers.js', 'manifest.webmanifest',
   'fonts/Vazirmatn.woff2', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 

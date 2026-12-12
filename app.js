@@ -311,14 +311,18 @@
       </div></div>
       <label class="field" style="margin:0"><span>نام فروشگاه (پایین متن پیام به مشتری)</span><input class="input" id="s-shop" value="${esc(settings.shopName)}" placeholder="اختیاری"></label>
     </section>
-    <section class="card"><h2>گوگل شیت</h2><p>آدرس Web App که از Apps Script گرفتی و رمزی که داخل کد گذاشتی. راهنما در فایل README است.</p>
+    <section class="card"><h2>گوگل شیت</h2><p>آدرس Web App و رمز اتصال را از تنظیمات Apps Script وارد کن.</p>
       <label class="field"><span>آدرس Web App</span><input class="input" id="s-url" dir="ltr" value="${esc(settings.scriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocorrect="off"></label>
       <label class="field"><span>رمز اتصال</span><input class="input" id="s-token" dir="ltr" value="${esc(settings.token)}" autocapitalize="off" autocorrect="off"></label>
       <button class="btn ghost block" data-a="test-conn">بررسی اتصال</button>
       <div class="status" id="s-status"></div>
     </section>
     <section class="card"><h2>پشتیبان</h2><p>${faD(orders.length)} سفارش روی این گوشی ذخیره است${orders.some((o) => !o.synced) ? `؛ ${faD(orders.filter((o) => !o.synced).length)} سفارش هنوز به گوگل شیت نرفته` : ''}.</p>
-      <button class="btn ghost block" data-a="sync-all">${ic.cloud} ارسال سفارش‌های مانده</button>
+      <div class="foot-actions">
+        <button class="btn ghost block" data-a="sync-all">${ic.cloud} ارسال سفارش‌های مانده</button>
+        <button class="btn ghost block" data-a="sync-accounting">${ic.cloud} انتقال همهٔ سفارش‌ها و قیمت‌ها</button>
+      </div>
+      <div class="status" id="s-transfer" role="status"></div>
     </section>`;
   }
 
@@ -844,9 +848,9 @@
       totals: { flowers: t.fl, packs: t.pk, supplies: t.sp, cost: t.cost, profit: t.profit, price: t.price },
     };
   }
-  async function syncOrder(o, loud) {
+  async function syncOrder(o, loud, accounting = false) {
     try {
-      const action = o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
+      const action = accounting || o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
       await api(action, { order: orderPayload(o) });
       o.synced = true; saveOrders();
       if (loud) toast('در گوگل شیت ذخیره شد');
@@ -864,6 +868,39 @@
     for (const o of pend) if (await syncOrder(o, false)) ok++;
     if (loud) toast(ok === pend.length ? `${faD(ok)} سفارش ارسال شد` : `${faD(ok)} از ${faD(pend.length)} سفارش ارسال شد؛ بقیه بعداً`);
     render();
+  }
+  async function syncAccounting(button) {
+    const status = $('#s-transfer');
+    const batch = [...orders];
+    const catalog = allFlowers();
+    const savedPrices = catalog.flatMap((flower) => {
+      const saved = prices[flower.id];
+      if (!saved?.p) return [];
+      return [{ id: flower.id, name: flower.name, price: priceFor(saved, 'stem', saved.size), date: saved.d }];
+    });
+    button.disabled = true;
+    try {
+      status.textContent = 'در حال بررسی اتصال…';
+      await api('ping', {});
+      let sent = 0;
+      for (const [index, order] of batch.entries()) {
+        status.textContent = `در حال ارسال سفارش ${faD(index + 1)} از ${faD(batch.length)}…`;
+        if (await syncOrder(order, false, true)) sent++;
+      }
+      if (savedPrices.length) {
+        try {
+          await api('savePrices', { prices: savedPrices });
+        } catch {
+          status.textContent = `${faD(sent)} از ${faD(batch.length)} سفارش ارسال شد. ارسال قیمت‌ها ناموفق بود.`;
+          return;
+        }
+      }
+      status.textContent = `${faD(sent)} از ${faD(batch.length)} سفارش و ${faD(savedPrices.length)} قیمت ارسال شد.`;
+    } catch (error) {
+      status.textContent = error.message === 'no-url' ? 'اول آدرس Web App را در تنظیمات وارد کن.' : 'اتصال برقرار نشد. آدرس Web App و رمز را بررسی کن.';
+    } finally {
+      button.disabled = false;
+    }
   }
   async function pullPrices(loud) {
     try {
@@ -978,6 +1015,7 @@
         break;
       }
       case 'sync-all': syncPending(true); break;
+      case 'sync-accounting': await syncAccounting(b); break;
     }
   });
   $('#scrim').addEventListener('click', closeSheet);
