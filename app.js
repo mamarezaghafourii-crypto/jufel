@@ -131,6 +131,9 @@
   let priceQuery = '';
   let marketQuery = '';
   const dirtyPrices = {};
+  let pendingAppUpdate = false;
+  let reloadingApp = false;
+  let sheetRequests = 0;
 
   function render() {
     const app = $('#app');
@@ -146,6 +149,7 @@
       });
     }
     if (tab === 'settings') bindSettings();
+    if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
   }
 
   function bunch(o) {
@@ -318,7 +322,7 @@
       <label class="field" style="margin:0"><span>نام فروشگاه (پایین متن پیام به مشتری)</span><input class="input" id="s-shop" value="${esc(settings.shopName)}" placeholder="اختیاری"></label>
     </section>
     <section class="card"><h2>متن پیام مشتری</h2>
-      <p>${messageTemplate ? 'قالب پیام روی همین دستگاه ذخیره شده است.' : 'فایل قالب را برای ذخیرهٔ متن پرداخت روی همین دستگاه وارد کن.'}</p>
+      <p>${isCompleteMessageTemplate(messageTemplate) ? 'قالب کامل پیام روی همین دستگاه ذخیره شده است.' : 'فایل متن کامل ژوفل را یک‌بار وارد کن.'}</p>
       <input id="s-message-template" type="file" accept=".txt,text/plain" hidden>
       <button class="btn ghost block" data-a="import-message-template">بارگذاری فایل متن</button>
     </section>
@@ -354,21 +358,7 @@
       $('#s-round').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     });
     $('#s-message-template').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const template = file.size <= 32768 ? (await file.text()).trim() : '';
-        if (!template.includes(MESSAGE_AMOUNT)) { toast('فایل قالب پیام ژوفل را انتخاب کن'); return; }
-        if (store.set('customer-message-template', template)) {
-          messageTemplate = template;
-          render();
-          toast('متن پیام ذخیره شد');
-        }
-      } catch {
-        toast('خواندن فایل ممکن نبود');
-      } finally {
-        e.target.value = '';
-      }
+      if (await importMessageTemplate(e.target)) render();
     });
   }
 
@@ -659,6 +649,7 @@
   function closeSheet() {
     $('#scrim').classList.remove('open');
     $('#sheet').classList.remove('open');
+    if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
   }
 
   // --- انتخاب تعداد و قیمت گل
@@ -850,8 +841,35 @@
 
 مبلغ سفارش با احترام 🙏🏻: ${MESSAGE_AMOUNT}`;
 
+  function isCompleteMessageTemplate(template) {
+    return typeof template === 'string' && template.includes(MESSAGE_AMOUNT) &&
+      /^\s*\d{4}(?:[ -]?\d{4}){3}(?=\s|💳|$)/mu.test(toEn(template));
+  }
+
+  async function importMessageTemplate(input) {
+    const file = input.files[0];
+    if (!file) return false;
+    try {
+      const template = file.size <= 32768 ? await file.text() : '';
+      if (!isCompleteMessageTemplate(template)) {
+        toast('فایل متن کامل ژوفل را انتخاب کن');
+        return false;
+      }
+      if (!store.set('customer-message-template', template)) return false;
+      messageTemplate = template;
+      toast('متن کامل ذخیره شد');
+      return true;
+    } catch {
+      toast('خواندن فایل ممکن نبود');
+      return false;
+    } finally {
+      input.value = '';
+    }
+  }
+
   function openOrderMessage(order) {
-    const body = messageTemplate || [DEFAULT_MESSAGE, settings.shopName].filter(Boolean).join('\n\n');
+    const ready = isCompleteMessageTemplate(messageTemplate);
+    const body = ready ? messageTemplate : [DEFAULT_MESSAGE, settings.shopName].filter(Boolean).join('\n\n');
     const text = body.replaceAll(MESSAGE_AMOUNT, `${fa(order.price)} تومان`);
     const number = toEn(order.phone).replace(/[\s().\-\u200e\u200f]/g, '').replace(/^00/, '+');
     const hasNumber = /^\+?\d{7,15}$/.test(number);
@@ -862,18 +880,27 @@
         <button class="icon-btn" data-s="close-message" aria-label="بستن پیام">${ic.close}</button></div>
       <p class="message-detail">مبلغ نهایی <b class="num">${fa(order.price)}</b> تومان</p>
       ${hasNumber ? `<p class="message-detail">شمارهٔ مشتری <bdi dir="ltr">${esc(number)}</bdi></p>` : '<p class="message-detail">برای پیامک، شمارهٔ تماس مشتری را در سفارش وارد کن.</p>'}
-      ${messageTemplate ? '' : '<p class="message-detail">برای نمایش اطلاعات پرداخت، قالب پیام را از تنظیمات وارد کن.</p>'}
+      ${ready ? '' : `<p class="message-detail">برای کپی یا پیامک، یک‌بار فایل متن کامل ژوفل را وارد کن.</p>
+        <input id="m-message-template" type="file" accept=".txt,text/plain" hidden>
+        <button class="btn ghost block order-message-button" data-s="import-message">بارگذاری متن کامل</button>`}
       <textarea class="input message-preview" aria-label="متن پیام سفارش" readonly>${esc(text)}</textarea>
       <div class="message-actions">
-        <button class="btn ghost" data-s="copy-message">${ic.copy} کپی متن</button>
-        ${hasNumber ? `<a class="btn" href="${esc(sms)}">ارسال پیامک</a>` : '<button class="btn" disabled>ارسال پیامک</button>'}
+        <button class="btn ghost" data-s="copy-message" ${ready ? '' : 'disabled'}>${ic.copy} کپی متن</button>
+        ${ready && hasNumber ? `<a class="btn" href="${esc(sms)}">ارسال پیامک</a>` : '<button class="btn" disabled>ارسال پیامک</button>'}
       </div>`;
     openSheet(html, (sh) => {
       sh.scrollTop = 0;
+      const input = $('#m-message-template', sh);
+      input?.addEventListener('change', async () => {
+        if (await importMessageTemplate(input) && sh.classList.contains('open') && sh.contains(input)) {
+          openOrderMessage(order);
+        }
+      });
       sh.onclick = async (e) => {
         const action = e.target.closest('[data-s]')?.dataset.s;
         if (action === 'close-message') closeSheet();
-        if (action !== 'copy-message') return;
+        if (action === 'import-message') input?.click();
+        if (action !== 'copy-message' || !ready) return;
         try {
           await navigator.clipboard.writeText(text);
           toast('متن پیام کپی شد');
@@ -894,6 +921,7 @@
     if (!connection.scriptUrl) throw new Error('no-url');
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), 20000);
+    sheetRequests++;
     try {
       const r = await fetch(connection.scriptUrl, {
         method: 'POST', redirect: 'follow', signal: ctrl.signal,
@@ -903,7 +931,11 @@
       const j = await r.json();
       if (!j.ok) throw new Error(j.error || 'failed');
       return j;
-    } finally { clearTimeout(to); }
+    } finally {
+      clearTimeout(to);
+      sheetRequests--;
+      if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
+    }
   }
   function orderPayload(o) {
     const t = savedTotals(o);
@@ -1163,6 +1195,48 @@
     sh.addEventListener('touchend', () => { if (y0 == null) return; sh.style.transition = ''; sh.style.transform = ''; if (dy > 110) closeSheet(); y0 = null; });
   })();
 
+  // ---------- به‌روزرسانی برنامه در زمان مناسب ----------
+  function applyAppUpdate() {
+    if (!pendingAppUpdate || reloadingApp || document.hidden || draft || $('#sheet').classList.contains('open') ||
+      tab === 'settings' || sheetRequests || Object.keys(dirtyPrices).length) return;
+    reloadingApp = true;
+    location.reload();
+  }
+
+  function startAppUpdates() {
+    const workers = navigator.serviceWorker;
+    let hadController = Boolean(workers.controller);
+    let lastCheck = 0;
+    const markReady = () => {
+      pendingAppUpdate = true;
+      applyAppUpdate();
+    };
+    workers.addEventListener('controllerchange', () => {
+      if (hadController) markReady();
+      hadController = Boolean(workers.controller);
+    });
+    workers.addEventListener('message', (e) => {
+      if (e.source === workers.controller && e.data?.type === 'JUFEL_UPDATE_READY') markReady();
+    });
+    workers.register('sw.js', { updateViaCache: 'none' }).then((registration) => {
+      async function check() {
+        if (document.hidden) return;
+        applyAppUpdate();
+        if (reloadingApp || !navigator.onLine || Date.now() - lastCheck < 15000) return;
+        lastCheck = Date.now();
+        try { await registration.update(); } catch { /* Leave the offline copy available. */ }
+        if (!registration.installing && !registration.waiting) {
+          workers.controller?.postMessage({ type: 'JUFEL_CHECK_UPDATE' });
+        }
+      }
+      document.addEventListener('visibilitychange', check);
+      window.addEventListener('pageshow', check);
+      window.addEventListener('online', check);
+      setInterval(check, 120000);
+      check();
+    }).catch(() => {});
+  }
+
   // ---------- شروع ----------
   render();
   if (settings.scriptUrl) { syncPending(false); pullPrices(false); }
@@ -1173,5 +1247,5 @@
     window.addEventListener('online', () => refreshMarket(true));
   }
   window.addEventListener('online', () => settings.scriptUrl && syncPending(false));
-  if (!previewFeed && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!previewFeed && 'serviceWorker' in navigator && location.protocol !== 'file:') startAppUpdates();
 })();
