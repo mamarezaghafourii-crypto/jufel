@@ -342,6 +342,14 @@ textarea.input { height: 88px; padding: 12px 16px; resize: none; line-height: 1.
 .rate-amount b { font-size: 15px; color: var(--ink); }
 .rate-field .input[aria-invalid="true"] { border-color: var(--accent); }
 .manual-price { margin-top: 12px; }
+.order-message-button { margin-top: 2px; }
+.message-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.message-heading h3 { margin: 0; font-size: 19px; }
+.message-heading .icon-btn { flex: 0 0 auto; }
+.message-detail { margin: 4px 0 10px; color: var(--ink-2); font-size: 13px; }
+textarea.message-preview { height: min(42vh, 360px); min-height: 120px; }
+.message-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.message-actions a { text-decoration: none; }
 .foot-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .foot-actions .btn { width: 100%; }
 

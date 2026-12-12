@@ -25,6 +25,7 @@
   let photos = store.get('photos', {});   // id -> dataURL
   let custom = store.get('custom', []);   // گل‌های افزوده
   const ui = Object.assign({ installHint: true }, store.get('ui', {}));
+  let messageTemplate = store.get('customer-message-template', '');
   const saveOrders = () => store.set('orders', orders);
   const savePrices = () => store.set('prices', prices);
 
@@ -311,6 +312,11 @@
       </div></div>
       <label class="field" style="margin:0"><span>نام فروشگاه (پایین متن پیام به مشتری)</span><input class="input" id="s-shop" value="${esc(settings.shopName)}" placeholder="اختیاری"></label>
     </section>
+    <section class="card"><h2>متن پیام مشتری</h2>
+      <p>${messageTemplate ? 'قالب پیام روی همین دستگاه ذخیره شده است.' : 'فایل قالب را برای ذخیرهٔ متن پرداخت روی همین دستگاه وارد کن.'}</p>
+      <input id="s-message-template" type="file" accept=".txt,text/plain" hidden>
+      <button class="btn ghost block" data-a="import-message-template">بارگذاری فایل متن</button>
+    </section>
     <section class="card"><h2>گوگل شیت</h2><p>آدرس Web App و رمز اتصال را از تنظیمات Apps Script وارد کن.</p>
       <label class="field"><span>آدرس Web App</span><input class="input" id="s-url" dir="ltr" value="${esc(settings.scriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocorrect="off"></label>
       <label class="field"><span>رمز اتصال</span><input class="input" id="s-token" dir="ltr" value="${esc(settings.token)}" autocapitalize="off" autocorrect="off"></label>
@@ -339,6 +345,23 @@
       const b = e.target.closest('button'); if (!b) return;
       settings.round = Number(b.dataset.v); store.set('settings', settings);
       $('#s-round').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    });
+    $('#s-message-template').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const template = file.size <= 32768 ? (await file.text()).trim() : '';
+        if (!template.includes(MESSAGE_AMOUNT)) { toast('فایل قالب پیام ژوفل را انتخاب کن'); return; }
+        if (store.set('customer-message-template', template)) {
+          messageTemplate = template;
+          render();
+          toast('متن پیام ذخیره شد');
+        }
+      } catch {
+        toast('خواندن فایل ممکن نبود');
+      } finally {
+        e.target.value = '';
+      }
     });
   }
 
@@ -520,7 +543,7 @@
         <label class="field manual-price"><span>قیمت فروش دستی (تومان)</span>
           <input class="input num" id="p-manual" inputmode="numeric" value="${t.manual ? fa(draft.manualPrice) : ''}" placeholder="مبلغ نهایی دلخواه"></label>
       </div>
-      <div style="display:flex;gap:10px;margin-top:14px"><button class="btn ghost" style="flex:1" data-a="copy-msg">${ic.copy} کپی متن برای مشتری</button></div>`;
+      <button class="btn ghost block order-message-button" data-a="order-message">ارسال اطلاعات</button>`;
   }
 
   function rateField(key, label, rate, amount, basis) {
@@ -546,7 +569,7 @@
     });
     const invalid = !$('#p-commission').validity.valid || !$('#p-holding').validity.valid;
     $('[data-a="save"]').disabled = invalid;
-    $('[data-a="copy-msg"]').disabled = invalid;
+    $('[data-a="order-message"]').disabled = invalid;
   }
 
   function bindRate(key, max, hint, error) {
@@ -778,14 +801,14 @@
         <div class="ln total"><span>قیمت اعلامی</span><b class="num">${fa(o.price)}</b></div></div>
       <div class="foot-actions">
         ${o.synced ? '' : `<button class="btn" data-s="sync">${ic.cloud} ارسال به گوگل شیت</button>`}
-        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${ic.edit} ویرایش</button><button class="btn ghost" style="flex:1" data-s="copy">${ic.copy} متن مشتری</button></div>
+        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${ic.edit} ویرایش</button><button class="btn ghost" style="flex:1" data-s="order-message">ارسال اطلاعات</button></div>
         <button class="btn ghost danger" data-s="del">${ic.trash} حذف سفارش</button></div>`;
     openSheet(html, (sh) => {
       sh.onclick = async (e) => {
         const b = e.target.closest('[data-s]'); if (!b) return;
         const a = b.dataset.s;
         if (a === 'edit') { closeSheet(); setTimeout(() => openWizard(o), 200); }
-        else if (a === 'copy') copyMsg(o);
+        else if (a === 'order-message') openOrderMessage(o);
         else if (a === 'sync') { b.disabled = true; await syncOrder(o, true); closeSheet(); render(); }
         else if (a === 'del') {
           if (!confirm(`سفارش «${o.customer}» حذف شود؟ (از گوگل شیت پاک نمی‌شود)`)) return;
@@ -796,21 +819,58 @@
   }
 
   // ---------- متن مشتری ----------
-  function customerText(o) {
-    const lines = [`سلام ${o.customer} عزیز 🌸`, '', 'جزئیات سفارش شما:'];
-    o.flowers.forEach((x) => lines.push(`• ${x.name}: ${faD(stemsOf(x))} شاخه`));
-    o.packs.forEach((x) => lines.push(`• ${PACKS.find(([k]) => k === x.type)[1]}${x.label ? ' ' + x.label : ''}`));
-    lines.push('', `مبلغ نهایی: ${fa(o.price)} تومان`);
-    if (settings.shopName) lines.push('', settings.shopName);
-    return lines.join('\n');
-  }
-  async function copyMsg(o) {
-    const text = customerText(o);
-    try { await navigator.clipboard.writeText(text); toast('متن کپی شد؛ در دایرکت یا واتس‌اپ بچسبان'); }
-    catch {
-      if (navigator.share) navigator.share({ text }).catch(() => {});
-      else toast('کپی نشد');
-    }
+  const MESSAGE_AMOUNT = '{مبلغ_نهایی}';
+  const DEFAULT_MESSAGE = `سلام 🌸
+
+خیلی خوشحالیم که قراره با گل‌های ما، حسِ خوب رو به عزیزانت هدیه بدی.
+
+برای اینکه سفارشت رو سریع و دقیق ثبت کنیم، ممنون میشم این موارد رو برامون پر کنی
+
+👤 نام و شماره تماس گیرنده:
+
+📍 آدرس دقیق:
+
+⏰ تاریخ و بازه زمانی مورد نظر برای آماده سازی کار:
+
+متن کارت پستال *: (در صورت سفارش مبلغ ۱۵۰ تومان به هزینه اضافه میشود)
+
+مبلغ سفارش با احترام 🙏🏻: ${MESSAGE_AMOUNT}`;
+
+  function openOrderMessage(order) {
+    const body = messageTemplate || [DEFAULT_MESSAGE, settings.shopName].filter(Boolean).join('\n\n');
+    const text = body.replaceAll(MESSAGE_AMOUNT, `${fa(order.price)} تومان`);
+    const number = toEn(order.phone).replace(/[\s().\-\u200e\u200f]/g, '').replace(/^00/, '+');
+    const hasNumber = /^\+?\d{7,15}$/.test(number);
+    const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const sms = hasNumber ? `sms:${number}${appleMobile ? '&' : '?'}body=${encodeURIComponent(text)}` : '';
+    const html = `<div class="message-heading"><h3>ارسال اطلاعات سفارش</h3>
+        <button class="icon-btn" data-s="close-message" aria-label="بستن پیام">${ic.close}</button></div>
+      <p class="message-detail">مبلغ نهایی <b class="num">${fa(order.price)}</b> تومان</p>
+      ${hasNumber ? `<p class="message-detail">شمارهٔ مشتری <bdi dir="ltr">${esc(number)}</bdi></p>` : '<p class="message-detail">برای پیامک، شمارهٔ تماس مشتری را در سفارش وارد کن.</p>'}
+      ${messageTemplate ? '' : '<p class="message-detail">برای نمایش اطلاعات پرداخت، قالب پیام را از تنظیمات وارد کن.</p>'}
+      <textarea class="input message-preview" aria-label="متن پیام سفارش" readonly>${esc(text)}</textarea>
+      <div class="message-actions">
+        <button class="btn ghost" data-s="copy-message">${ic.copy} کپی متن</button>
+        ${hasNumber ? `<a class="btn" href="${esc(sms)}">ارسال پیامک</a>` : '<button class="btn" disabled>ارسال پیامک</button>'}
+      </div>`;
+    openSheet(html, (sh) => {
+      sh.scrollTop = 0;
+      sh.onclick = async (e) => {
+        const action = e.target.closest('[data-s]')?.dataset.s;
+        if (action === 'close-message') closeSheet();
+        if (action !== 'copy-message') return;
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('متن پیام کپی شد');
+        } catch {
+          const preview = $('.message-preview', sh);
+          preview.focus();
+          preview.select();
+          toast('متن انتخاب شد؛ گزینهٔ کپی را بزن');
+        }
+      };
+    });
   }
 
   // ==========================================================
@@ -977,7 +1037,8 @@
         refreshPricing();
         break;
       }
-      case 'copy-msg': { const t = totals(); copyMsg({ ...draft, price: t.price }); break; }
+      case 'order-message': openOrderMessage({ ...draft, price: totals().price }); break;
+      case 'import-message-template': $('#s-message-template').click(); break;
       case 'save': {
         if (!draft.flowers.length) { go(1); toast('حداقل یک گل انتخاب کن'); return; }
         const t = totals();
