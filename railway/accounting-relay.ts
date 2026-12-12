@@ -1,7 +1,8 @@
 // Railway Function for the Jufel accounting sheet. It keeps no connection or order data.
 const appOrigin = 'https://mamarezaghafourii-crypto.github.io';
 const googleEndpoint = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
-const actions = new Set(['ping', 'getPrices', 'savePrices', 'saveOrder', 'saveOrderPricing']);
+const actions = new Set(['ping', 'getPrices', 'savePrices', 'saveOrder', 'saveOrderPricing',
+  'getOrders', 'saveDraftOrder', 'deleteDraftOrder']);
 const maxBodyBytes = 256 * 1024;
 
 function json(body: unknown, status = 200) {
@@ -56,7 +57,7 @@ async function forward(body: string) {
   }
   const result = await response.json();
   if (typeof result?.ok !== 'boolean') return json({ ok: false, error: 'connect-response' });
-  if (!result.ok && !['bad-token', 'order-not-final', 'unknown-action', 'bad-json'].includes(result.error)) {
+  if (!result.ok && !['bad-token', 'order-not-final', 'unknown-action', 'bad-json', 'invalid-order', 'order-too-large'].includes(result.error)) {
     return json({ ok: false, error: 'failed' });
   }
   return json(result);
@@ -87,6 +88,9 @@ export default {
     }
     if ((data.action === 'saveOrder' || data.action === 'saveOrderPricing') && data.order?.status !== 'final') {
       return json({ ok: false, error: 'order-not-final' });
+    }
+    if (data.action === 'saveDraftOrder' && data.order?.status !== 'draft') {
+      return json({ ok: false, error: 'invalid-order' });
     }
     try {
       return await forward(body);

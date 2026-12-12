@@ -8,8 +8,9 @@
   const market = window.JufelMarket;
   const previewFeed = window.JUFEL_PREVIEW_FEED;
   const marketInterval = 5 * 60 * 1000;
-  const appVersion = 16;
+  const appVersion = 17;
   const jufelSheet = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
+  const previousJufelSheet = 'https://script.google.com/macros/s/AKfycbwIf0VFshsdYHCE4WXPoEVgQ17ToFepSSLDjbVWhKNEK8pgCbE/exec';
   const accountingRelay = 'https://accounting-relay-production.up.railway.app/accounting';
 
   // ---------- ذخیره‌سازی محلی ----------
@@ -28,6 +29,9 @@
   let photos = store.get('photos', {});   // id -> dataURL
   let custom = store.get('custom', []);   // گل‌های افزوده
   const ui = Object.assign({ installHint: true }, store.get('ui', {}));
+  const hiddenOrders = new Set(store.get('hidden-orders', []));
+  const removedDrafts = store.get('removed-drafts', {});
+  const pendingPrices = new Map(store.get('pending-prices', []).map((row) => [row.id, row]));
   let messageTemplate = store.get('customer-message-template', '');
   const saveOrders = () => store.set('orders', orders);
   const isFinalOrder = (order) => order.status === 'final';
@@ -175,8 +179,8 @@
     if (isIOS && !standalone && ui.installHint) {
       h += `<div class="hint"><div>برای نصب روی آیفون: در Safari دکمه‌ی <b>Share</b> را بزن و <b>Add to Home Screen</b> را انتخاب کن.</div><button class="x" data-a="hide-hint" aria-label="بستن">×</button></div>`;
     }
-    if (!settings.scriptUrl && orders.length) {
-      h += `<div class="hint"><div>سفارش‌ها فعلاً فقط روی همین گوشی ذخیره می‌شوند. <button class="link" data-a="go-settings">اتصال به گوگل شیت</button></div></div>`;
+    if (!settings.scriptUrl) {
+      h += `<div class="hint"><div>برای دیدن سفارش‌ها و پیش‌سفارش‌ها روی این گوشی، یک‌بار به ژوفل وصل شو. <button class="link" data-a="go-settings">اتصال به گوگل شیت</button></div></div>`;
     }
     if (!list.length) {
       const f = byId('peony');
@@ -189,11 +193,11 @@
     }
     h += '<div class="list">' + list.map((o) => {
       const stems = o.flowers.reduce((s, x) => s + stemsOf(x), 0);
-      return `<button class="order" data-a="open-order" data-id="${o.id}">${bunch(o)}
+      return `<button class="order" data-a="open-order" data-id="${esc(o.id)}">${bunch(o)}
         <div style="min-width:0"><div class="who">${esc(o.customer)}</div><div class="meta">${jDate(o.createdAt)}، ${faD(stems)} شاخه</div></div>
         <div class="money"><div class="price num">${fa(o.price)}</div><div class="profit">${isFinalOrder(o)
           ? `<i class="dot ${o.synced ? '' : 'pending'}" title="${o.synced ? 'در گوگل شیت ذخیره شده' : 'در انتظار ارسال'}"></i><span>سود <span class="num">${fa(o.profit)}</span></span>`
-          : `<span>${o.status === 'draft' ? 'پیش‌نویس' : 'نیاز به نهایی‌کردن'}</span>`}</div></div>
+          : `<span>${o.cloudSynced ? 'پیش‌سفارش آنلاین' : o.status === 'draft' ? 'پیش‌نویس' : 'نیاز به نهایی‌کردن'}</span>`}</div></div>
       </button>`;
     }).join('') + '</div>';
     return h;
@@ -333,6 +337,7 @@
       <label class="field"><span>کد اتصال</span><textarea class="input" id="s-accounting-code" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
       <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
       <button class="link" data-a="pair-accounting-ios">مسیر جایگزین آیفون</button>
+      <button class="link" data-a="sync-workspace" ${settings.sharedOrders ? '' : 'hidden'}>به‌روزرسانی سفارش‌ها و قیمت‌ها</button>
       <div class="status" id="s-status" role="status">${settings.scriptUrl ? 'آدرس اتصال روی این دستگاه ذخیره شده است.' : ''}</div>
       <a class="link" id="s-connection-check" target="_blank" rel="noopener noreferrer" hidden>آزمایش باز شدن وب‌اپ گوگل</a>
       <details class="accounting-advanced"><summary>اتصال دستی</summary>
@@ -390,7 +395,10 @@
     return { id: uid(), customer: '', phone: '', due: '', note: '', flowers: [], packs: [], supplies: [], markup: settings.markup, createdAt: new Date().toISOString(), synced: false };
   }
   const totals = (order = draft) => calculateTotals(order, settings.round);
-  const savedTotals = (order) => calculateTotals(order, settings.round, order.price);
+  const savedTotals = (order) => {
+    const result = calculateTotals(order, settings.round, order.price);
+    return order.legacyTotals ? { ...result, ...order.legacyTotals } : result;
+  };
 
   function openWizard(order) {
     draft = order ? JSON.parse(JSON.stringify(order)) : newDraft();
@@ -790,7 +798,7 @@
     const t = savedTotals(o);
     const final = isFinalOrder(o);
     const syncStatus = final ? (o.synced ? 'در گوگل شیت' : 'نهایی · در انتظار ارسال') :
-      (o.status === 'draft' ? 'پیش‌نویس' : o.synced ? 'ارسال‌شده در نسخهٔ قبلی' : 'نیاز به نهایی‌کردن');
+      (o.cloudSynced ? 'پیش‌سفارش آنلاین' : o.status === 'draft' ? 'پیش‌نویس' : o.synced ? 'ارسال‌شده در نسخهٔ قبلی' : 'نیاز به نهایی‌کردن');
     const items = [
       ...o.flowers.map((x) => [`${x.name}، ${qtyLabel(x)}`, fa(x.qty * x.unit)]),
       ...o.packs.map((x) => [`${PACKS.find(([k]) => k === x.type)[1]}${x.label ? ' (' + x.label + ')' : ''}${x.qty > 1 ? ' ×' + faD(x.qty) : ''}`, fa(x.qty * x.unit)]),
@@ -821,8 +829,7 @@
         else if (a === 'order-message') openOrderMessage(o);
         else if (a === 'sync') { b.disabled = true; await syncOrder(o, true); closeSheet(); render(); }
         else if (a === 'del') {
-          if (!confirm(`سفارش «${o.customer}» حذف شود؟ (از گوگل شیت پاک نمی‌شود)`)) return;
-          orders = orders.filter((x) => x.id !== o.id); saveOrders(); closeSheet(); render(); toast('سفارش حذف شد');
+          await removeOrder(o);
         }
       };
     });
@@ -975,7 +982,8 @@
   async function api(action, payload, connection = settings) {
     if (!connection.scriptUrl) throw new Error('no-url');
     const request = { action, token: connection.token, ...payload };
-    if (connection.accountingTransport === 'google-form') {
+    const viaRelay = googleDeploymentUrl(connection.scriptUrl) === jufelSheet;
+    if (!viaRelay && connection.accountingTransport === 'google-form') {
       const endpoint = googleDeploymentUrl(connection.scriptUrl);
       if (!endpoint) throw new Error('connect-access');
       sheetRequests++;
@@ -988,9 +996,7 @@
         if (pendingAppUpdate) setTimeout(applyAppUpdate, 0);
       }
     }
-    const viaRelay = connection.accountingTransport === 'relay';
     const endpoint = viaRelay ? accountingRelay : connection.scriptUrl;
-    if (viaRelay && googleDeploymentUrl(connection.scriptUrl) !== jufelSheet) throw new Error('connect-access');
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), viaRelay ? 35000 : action === 'ping' ? 30000 : 20000);
     sheetRequests++;
@@ -1024,11 +1030,13 @@
   function orderPayload(o) {
     const t = savedTotals(o);
     return {
-      id: o.id, status: o.status, customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
+      id: o.id, status: isFinalOrder(o) ? 'final' : 'draft', customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
       date: jDate(o.createdAt, { year: 'numeric', month: '2-digit', day: '2-digit' }),
-      createdAt: o.createdAt, markup: o.markup,
-      flowers: o.flowers.map((x) => (x.per === 'bunch' ? { name: `${x.name} (بسته ${faD(x.size)}تایی)`, qty: x.qty, unit: x.unit } : { id: x.fid, name: x.name, qty: x.qty, unit: x.unit })),
-      packs: o.packs.map((x) => ({ name: PACKS.find(([k]) => k === x.type)[1] + (x.label ? ' - ' + x.label : ''), qty: x.qty, unit: x.unit })),
+      createdAt: o.createdAt, updatedAt: o.updatedAt || o.createdAt, markup: o.markup,
+      flowers: o.flowers.map((x) => ({ fid: x.fid, flowerName: x.name, qty: x.qty, unit: x.unit,
+        ...(x.per === 'bunch' ? { name: `${x.name} (بسته ${faD(x.size)}تایی)`, per: x.per, size: x.size } : { id: x.fid, name: x.name }) })),
+      packs: o.packs.map((x) => ({ name: PACKS.find(([k]) => k === x.type)[1] + (x.label ? ' - ' + x.label : ''),
+        type: x.type, label: x.label, qty: x.qty, unit: x.unit })),
       supplies: o.supplies.map((x) => ({ name: x.name || 'مورد دیگر', qty: 1, unit: x.unit })),
       pricing: {
         manualPrice: t.manual ? t.price : null, snapp: t.snapp,
@@ -1060,6 +1068,169 @@
     if (loud) toast(ok === pend.length ? `${faD(ok)} سفارش ارسال شد` : `${faD(ok)} از ${faD(pend.length)} سفارش ارسال شد؛ بقیه بعداً`);
     if (redraw) render();
   }
+
+  function sharedOrderDate(order) {
+    if (order.createdAt) return order.createdAt;
+    const match = toEn(order.date).match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+    if (!match) return order.updatedAt || '2000-01-01T12:00:00.000Z';
+    const [, year, month, day] = match.map(Number);
+    const dayMs = 86400000;
+    const formatter = new Intl.DateTimeFormat('en-US-u-ca-persian', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' });
+    const expected = year * 10000 + month * 100 + day;
+    let first = Math.floor(Date.UTC(year + 621, 0, 1) / dayMs);
+    let last = Math.floor(Date.UTC(year + 623, 0, 1) / dayMs);
+    while (first <= last) {
+      const middle = Math.floor((first + last) / 2);
+      const date = new Date(middle * dayMs + dayMs / 2);
+      const parts = Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, Number(value)]));
+      const value = parts.year * 10000 + parts.month * 100 + parts.day;
+      if (value === expected) return date.toISOString();
+      if (value < expected) first = middle + 1;
+      else last = middle - 1;
+    }
+    return order.updatedAt || '2000-01-01T12:00:00.000Z';
+  }
+
+  function orderFromWorkspace(order) {
+    const p = order.pricing || {};
+    const flowers = order.flowers.map((item) => {
+      const bunch = toEn(item.name).match(/\s*\(بسته\s+(\d+)\s*تایی\)$/);
+      const name = item.flowerName || (bunch ? item.name.slice(0, bunch.index) : item.name);
+      const fid = item.fid || item.id || allFlowers().find((flower) => flower.name === name)?.id || '';
+      return { fid, name, qty: item.qty, unit: item.unit, per: item.per || (bunch ? 'bunch' : 'stem'),
+        size: item.size || (bunch ? Number(bunch[1]) : undefined) };
+    });
+    const packs = order.packs.map((item) => {
+      if (PACKS.some(([type]) => type === item.type)) return { ...item, label: item.label || '' };
+      const [type, name] = PACKS.find(([, label]) => item.name === label || item.name.startsWith(label + ' - ')) || PACKS[0];
+      return { type, label: item.name === name ? '' : item.name.replace(name + ' - ', ''), qty: item.qty, unit: item.unit };
+    });
+    const { cost, price, profit } = order.totals;
+    const legacyTotals = order.legacy ? { cost, price, profit, fl: order.totals.flowers, pk: order.totals.packs, sp: order.totals.supplies,
+      directCost: p.directCost ?? cost, commission: p.commission ?? 0, holding: p.holding ?? 0 } : null;
+    return { id: order.id, status: order.status, customer: order.customer, phone: order.phone || '', due: order.due || '',
+      note: order.note || '', createdAt: sharedOrderDate(order), updatedAt: order.updatedAt || order.createdAt,
+      flowers, packs, supplies: order.supplies, markup: order.markup, snapp: p.snapp || 0,
+      commissionRate: (p.commissionRate || 0) * 100, holdingRate: (p.holdingRate || 0) * 100,
+      manualPrice: p.manualPrice ?? null, cost, price, profit, synced: order.status === 'final', cloudSynced: true, legacyTotals };
+  }
+
+  function mergeWorkspaceOrders(incoming) {
+    const merged = new Map(orders.map((order) => [order.id, order]));
+    let changed = false;
+    for (const remote of incoming) {
+      if (!remote || typeof remote.id !== 'string' || hiddenOrders.has(remote.id)) continue;
+      const local = merged.get(remote.id);
+      if (remote.status === 'deleted') {
+        if (local && !isFinalOrder(local)) { merged.delete(local.id); changed = true; }
+        continue;
+      }
+      if ((remote.status !== 'draft' && remote.status !== 'final') || !remote.totals || !Array.isArray(remote.flowers) ||
+          !Array.isArray(remote.packs) || !Array.isArray(remote.supplies)) continue;
+      if (remote.status === 'draft' && (removedDrafts[remote.id] || (local && isFinalOrder(local)))) continue;
+      if (local && (isFinalOrder(local) || remote.status === 'draft')) {
+        if (remote.legacy && !local.legacyTotals) continue;
+        if ((local.updatedAt || local.createdAt) >= (remote.updatedAt || remote.createdAt || '')) continue;
+      }
+      merged.set(remote.id, orderFromWorkspace(remote));
+      changed = true;
+    }
+    if (!changed) return;
+    const all = [...merged.values()];
+    if (store.set('orders', all)) orders = all;
+    if (tab === 'orders' && !draft && !$('#sheet').classList.contains('open')) render();
+  }
+
+  async function readWorkspaceOrders() {
+    const received = [];
+    let after = '';
+    do {
+      const page = await api('getOrders', { after });
+      if (!Array.isArray(page.orders) || (page.next && (typeof page.next !== 'string' || page.next <= after))) {
+        throw new Error('connect-response');
+      }
+      received.push(...page.orders);
+      after = page.next;
+    } while (after);
+    mergeWorkspaceOrders(received);
+  }
+
+  async function syncDraftOrder(order, loud = false) {
+    if (isFinalOrder(order)) return;
+    try {
+      const result = await api('saveDraftOrder', { order: orderPayload(order) });
+      order.cloudSynced = true;
+      saveOrders();
+      if (loud) toast(result.superseded ? 'نسخهٔ جدیدتر سفارش در ژوفل موجود است' : 'پیش‌سفارش آنلاین ذخیره شد');
+    } catch {
+      if (loud) toast('پیش‌سفارش روی گوشی ذخیره شد و پس از اتصال ارسال می‌شود');
+    }
+  }
+
+  async function removeOrder(order) {
+    const onlineDraft = settings.sharedOrders && !isFinalOrder(order);
+    const info = onlineDraft ? 'این پیش‌سفارش از گوشی‌های متصل هم حذف می‌شود.' : 'این سفارش از فهرست همین گوشی حذف می‌شود.';
+    if (!confirm(`سفارش «${order.customer}» حذف شود؟ ${info}`)) return;
+    if (onlineDraft) {
+      const updatedAt = new Date().toISOString();
+      if (!store.set('removed-drafts', { ...removedDrafts, [order.id]: updatedAt })) return;
+      removedDrafts[order.id] = updatedAt;
+    } else if (isFinalOrder(order)) {
+      if (!store.set('hidden-orders', [...hiddenOrders, order.id])) return;
+      hiddenOrders.add(order.id);
+    }
+    orders = orders.filter((o) => o.id !== order.id);
+    saveOrders();
+    closeSheet();
+    render();
+    if (onlineDraft) await syncWorkspace(true);
+    else toast('سفارش از فهرست این گوشی حذف شد');
+  }
+
+  let workspaceSync;
+  async function syncWorkspace(loud = false, duringPairing = false) {
+    if (!settings.sharedOrders || !settings.scriptUrl || (connectingAccounting && !duringPairing)) return;
+    if (workspaceSync) return workspaceSync;
+    workspaceSync = (async () => {
+      try {
+        for (const [id, updatedAt] of Object.entries(removedDrafts)) {
+          await api('deleteDraftOrder', { id, updatedAt });
+          delete removedDrafts[id];
+          store.set('removed-drafts', removedDrafts);
+        }
+        await syncPending(false, false);
+        for (const order of orders.filter((o) => !isFinalOrder(o) && !o.cloudSynced)) await syncDraftOrder(order);
+        await syncSavedPrices();
+        await readWorkspaceOrders();
+        await pullPrices(false);
+        if (loud) toast('سفارش‌ها و پیش‌سفارش‌ها به‌روز شدند');
+        return true;
+      } catch {
+        if (loud) toast('ژوفل به داده‌های آنلاین دسترسی پیدا نکرد');
+        return false;
+      }
+    })();
+    try { return await workspaceSync; }
+    finally { workspaceSync = null; }
+  }
+
+  async function resumeWorkspace() {
+    if (!settings.scriptUrl || connectingAccounting) return;
+    if (!settings.sharedOrders && googleDeploymentUrl(settings.scriptUrl) === jufelSheet) {
+      try {
+        const status = await api('ping', {});
+        if (status.sharedOrders) {
+          settings.sharedOrders = true;
+          store.set('settings', settings);
+        }
+      } catch { /* Leave locally saved data available. */ }
+    }
+    if (settings.sharedOrders) return syncWorkspace();
+    await syncPending(false);
+    await syncSavedPrices().catch(() => {});
+    await pullPrices(false);
+  }
+
   async function syncAccounting(button, status = $('#s-transfer'), verified = false) {
     if (accountingBusy) return;
     accountingBusy = true;
@@ -1103,7 +1274,8 @@
       const url = new URL(value.trim());
       if (url.origin !== 'https://script.google.com' || url.username || url.password) return '';
       const match = url.pathname.match(/^\/(?:macros|a\/macros\/[^/]+|a\/[^/]+\/macros)\/s\/([\w-]+)\/exec\/?$/);
-      return match ? `https://script.google.com/macros/s/${match[1]}/exec` : '';
+      const endpoint = match ? `https://script.google.com/macros/s/${match[1]}/exec` : '';
+      return endpoint === previousJufelSheet ? jufelSheet : endpoint;
     } catch {
       return '';
     }
@@ -1115,6 +1287,7 @@
     const check = $('#s-connection-check');
     check.hidden = true;
     let connection = { scriptUrl: $('#s-url').value.trim(), token: $('#s-token').value.trim() };
+    connection.scriptUrl = googleDeploymentUrl(connection.scriptUrl) || connection.scriptUrl;
     if (pairing) {
       try {
         const code = JSON.parse($('#s-accounting-code').value.trim());
@@ -1128,7 +1301,7 @@
       }
     }
     const previousTransport = settings.scriptUrl === connection.scriptUrl && settings.accountingTransport;
-    if (googleDeploymentUrl(connection.scriptUrl) === jufelSheet && (pairing || previousTransport === 'relay')) {
+    if (googleDeploymentUrl(connection.scriptUrl) === jufelSheet) {
       connection.accountingTransport = 'relay';
     } else {
       connection.accountingTransport = useGoogleForm || previousTransport === 'google-form' ? 'google-form' : 'fetch';
@@ -1149,10 +1322,12 @@
         result = await api('ping', {}, connection);
       }
       if (pairing && !result.accounting) throw new Error('unsupported-sheet');
-      const needsTransfer = result.accounting && settings.accountingDestination !== connection.scriptUrl;
+      const previousDestination = googleDeploymentUrl(settings.accountingDestination || '') || settings.accountingDestination;
+      const needsTransfer = result.accounting && previousDestination !== connection.scriptUrl;
       const updatedSettings = {
         ...settings, ...connection,
         accountingDestination: result.accounting ? connection.scriptUrl : '',
+        sharedOrders: result.sharedOrders === true,
       };
       if (!store.set('settings', updatedSettings)) {
         status.textContent = 'ذخیرهٔ اتصال روی این دستگاه انجام نشد.';
@@ -1170,7 +1345,14 @@
       } else {
         await syncPending(false, false);
       }
-      await pullPrices(false);
+      if (settings.sharedOrders) {
+        const received = await syncWorkspace(false, true);
+        if (!received) status.textContent = 'اتصال برقرار شد. دریافت سفارش‌های آنلاین کامل نشد.';
+        const syncButton = $('[data-a="sync-workspace"]');
+        if (syncButton) syncButton.hidden = false;
+      } else {
+        await pullPrices(false);
+      }
     } catch (error) {
       const messages = {
         'bad-token': 'رمز اتصال پذیرفته نشد. از منوی ژوفل در شیت دوباره کد بگیر.',
@@ -1203,16 +1385,31 @@
     try {
       const j = await api('getPrices', {});
       let n = 0;
+      let customAdded = false;
       (j.prices || []).forEach((row) => {
-        const f = allFlowers().find((x) => x.id === row.id || x.name === row.name);
+        let f = allFlowers().find((x) => x.id === row.id || x.name === row.name);
+        if (!f && /^my-[a-z0-9]+$/i.test(row.id) && typeof row.name === 'string') {
+          f = { id: row.id, name: row.name, color: SWATCH[0] };
+          custom.push(f);
+          customAdded = true;
+        }
         if (!f || !row.price) return;
         const cur = prices[f.id];
         if (!cur || (row.date && row.date > cur.d)) { prices[f.id] = { p: Number(row.price), d: row.date || new Date().toISOString() }; n++; }
       });
+      if (customAdded) store.set('custom', custom);
       savePrices();
       if (loud) toast(n ? `${faD(n)} قیمت به‌روز شد` : 'قیمت‌ها به‌روز هستند');
-      if (tab === 'prices') render();
+      if (n && tab === 'prices' && !Object.keys(dirtyPrices).length) render();
     } catch (e) { if (loud) toast('دریافت قیمت‌ها از گوگل شیت انجام نشد'); }
+  }
+
+  async function syncSavedPrices() {
+    if (!pendingPrices.size || !settings.scriptUrl) return;
+    const sent = [...pendingPrices.values()];
+    await api('savePrices', { prices: sent });
+    for (const row of sent) if (pendingPrices.get(row.id) === row) pendingPrices.delete(row.id);
+    store.set('pending-prices', [...pendingPrices.values()]);
   }
 
   // ==========================================================
@@ -1288,7 +1485,7 @@
           ...draft, id: copyAsDraft ? uid() : draft.id, createdAt: copyAsDraft ? now : draft.createdAt,
           customer: draft.customer.trim(), supplies: draft.supplies.filter((s) => s.unit || s.name),
           cost: t.cost, price: t.price, profit: t.profit, status: final ? 'final' : 'draft',
-          synced: false, updatedAt: now,
+          synced: false, cloudSynced: false, updatedAt: now, legacyTotals: null,
         };
         const previous = orders;
         orders = existing && !copyAsDraft
@@ -1299,6 +1496,10 @@
         if (final && settings.scriptUrl) {
           await syncOrder(saved, true);
           render();
+        } else if (!final && settings.sharedOrders) {
+          await syncDraftOrder(saved, true);
+          await syncWorkspace();
+          if (tab === 'orders') render();
         } else {
           toast(final ? 'سفارش نهایی روی گوشی ذخیره شد' : 'پیش‌نویس روی گوشی ذخیره شد');
         }
@@ -1310,10 +1511,9 @@
         Object.keys(dirtyPrices).forEach((k) => delete dirtyPrices[k]);
         render();
         toast(`${faD(list.length)} قیمت ذخیره شد`);
-        if (settings.scriptUrl && list.length) {
-          api('savePrices', { prices: list.map(([id, v]) => ({ id, name: byId(id)?.name || id, price: v, date: new Date().toISOString() })) })
-            .catch(() => toast('قیمت‌ها روی گوشی ذخیره شد، ولی به گوگل شیت نرسید'));
-        }
+        for (const [id] of list) pendingPrices.set(id, { id, name: byId(id)?.name || id, price: priceFor(prices[id], 'stem', prices[id].size), date: prices[id].d });
+        store.set('pending-prices', [...pendingPrices.values()]);
+        syncSavedPrices().catch(() => toast('قیمت‌ها روی گوشی ذخیره شد و پس از اتصال ارسال می‌شود'));
         break;
       }
       case 'pull-prices': pullPrices(true); break;
@@ -1322,6 +1522,7 @@
       case 'pair-accounting-ios': await connectAccounting(b, true, true); break;
       case 'sync-all': syncPending(true); break;
       case 'sync-accounting': await syncAccounting(b); break;
+      case 'sync-workspace': await syncWorkspace(true); break;
     }
   });
   $('#scrim').addEventListener('click', closeSheet);
@@ -1343,7 +1544,7 @@
 
   function applyAppUpdate() {
     if (!pendingAppUpdate || reloadingApp || document.hidden || draft || $('#sheet').classList.contains('open') ||
-      editingConnection() || connectingAccounting || accountingBusy || sheetRequests || Object.keys(dirtyPrices).length) return;
+      editingConnection() || connectingAccounting || accountingBusy || workspaceSync || sheetRequests || Object.keys(dirtyPrices).length) return;
     reloadingApp = true;
     location.reload();
   }
@@ -1384,13 +1585,15 @@
 
   // ---------- شروع ----------
   render();
-  if (settings.scriptUrl) { syncPending(false); pullPrices(false); }
+  if (settings.scriptUrl) resumeWorkspace();
   if (!previewFeed) {
     refreshMarket();
     setInterval(() => { if (!document.hidden) refreshMarket(); }, marketInterval);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshMarket(); });
     window.addEventListener('online', () => refreshMarket(true));
   }
-  window.addEventListener('online', () => settings.scriptUrl && syncPending(false));
+  window.addEventListener('online', resumeWorkspace);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeWorkspace(); });
+  setInterval(() => { if (!document.hidden && settings.sharedOrders) syncWorkspace(); }, 60000);
   if (!previewFeed && 'serviceWorker' in navigator && location.protocol !== 'file:') startAppUpdates();
 })();
