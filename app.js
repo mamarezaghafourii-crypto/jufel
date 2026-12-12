@@ -330,6 +330,7 @@
       <label class="field"><span>کد اتصال</span><textarea class="input" id="s-accounting-code" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
       <button class="btn ghost block" data-a="pair-accounting">اتصال و انتقال سفارش‌ها</button>
       <div class="status" id="s-status" role="status">${settings.scriptUrl ? 'آدرس اتصال روی این دستگاه ذخیره شده است.' : ''}</div>
+      <a class="link" id="s-connection-check" target="_blank" rel="noopener noreferrer" hidden>آزمایش باز شدن وب‌اپ گوگل</a>
       <details class="accounting-advanced"><summary>اتصال دستی</summary>
       <label class="field"><span>آدرس Web App</span><input class="input" id="s-url" dir="ltr" value="${esc(settings.scriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocorrect="off"></label>
       <label class="field"><span>رمز اتصال</span><input class="input" type="password" id="s-token" dir="ltr" value="${esc(settings.token)}" autocapitalize="off" autocorrect="off"></label>
@@ -930,17 +931,28 @@
   async function api(action, payload, connection = settings) {
     if (!connection.scriptUrl) throw new Error('no-url');
     const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 20000);
+    const to = setTimeout(() => ctrl.abort(), action === 'ping' ? 30000 : 20000);
     sheetRequests++;
     try {
-      const r = await fetch(connection.scriptUrl, {
-        method: 'POST', redirect: 'follow', signal: ctrl.signal,
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // بدون preflight
-        body: JSON.stringify({ action, token: connection.token, ...payload }),
-      });
-      const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'failed');
-      return j;
+      let response;
+      try {
+        response = await fetch(connection.scriptUrl, {
+          method: 'POST', redirect: 'follow', credentials: 'omit', signal: ctrl.signal,
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },  // بدون preflight
+          body: JSON.stringify({ action, token: connection.token, ...payload }),
+        });
+      } catch {
+        throw new Error(ctrl.signal.aborted ? 'connect-timeout' : 'connect-network');
+      }
+      if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'connect-access' : 'connect-http');
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error(ctrl.signal.aborted ? 'connect-timeout' : 'connect-response');
+      }
+      if (!data?.ok) throw new Error(data?.error || 'failed');
+      return data;
     } finally {
       clearTimeout(to);
       sheetRequests--;
@@ -1023,15 +1035,29 @@
   }
   let accountingBusy = false;
 
+  function googleDeploymentUrl(value) {
+    try {
+      const url = new URL(value.trim());
+      if (url.origin !== 'https://script.google.com' || url.username || url.password) return '';
+      const match = url.pathname.match(/^\/(?:macros|a\/macros\/[^/]+|a\/[^/]+\/macros)\/s\/([\w-]+)\/exec\/?$/);
+      return match ? `https://script.google.com/macros/s/${match[1]}/exec` : '';
+    } catch {
+      return '';
+    }
+  }
+
   async function connectAccounting(button, pairing) {
     const status = $('#s-status');
+    const check = $('#s-connection-check');
+    check.hidden = true;
     let connection = { scriptUrl: $('#s-url').value.trim(), token: $('#s-token').value.trim() };
     if (pairing) {
       try {
         const code = JSON.parse($('#s-accounting-code').value.trim());
-        if (!/^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(code.url) ||
-          typeof code.token !== 'string' || !code.token) throw new Error('invalid-code');
-        connection = { scriptUrl: code.url, token: code.token };
+        const scriptUrl = googleDeploymentUrl(code.url);
+        const token = typeof code.token === 'string' ? code.token.trim() : '';
+        if (!scriptUrl || !token) throw new Error('invalid-code');
+        connection = { scriptUrl, token };
       } catch {
         status.textContent = 'کد کامل را از منوی ژوفل در گوگل شیت کپی کن.';
         return;
@@ -1065,8 +1091,22 @@
       }
       await pullPrices(false);
     } catch (error) {
-      status.textContent = error.message === 'bad-token' ? 'رمز اتصال با Apps Script یکی نیست.' :
-        error.message === 'no-url' ? 'آدرس Web App را وارد کن.' : 'اتصال برقرار نشد. کد یا آدرس Web App را بررسی کن.';
+      const messages = {
+        'bad-token': 'رمز اتصال پذیرفته نشد. از منوی ژوفل در شیت دوباره کد بگیر.',
+        'no-url': 'آدرس Web App را وارد کن.',
+        'connect-network': 'کد خوانده شد، اما اپ از این دستگاه نتوانست به وب‌اپ گوگل برسد.',
+        'connect-timeout': 'کد خوانده شد، اما پاسخ گوگل به‌موقع نرسید.',
+        'connect-access': 'گوگل دسترسی اپ به این استقرار را رد کرد.',
+        'connect-http': 'وب‌اپ گوگل با خطای سرور پاسخ داد.',
+        'connect-response': 'گوگل صفحه‌ای به‌جای پاسخ اتصال برگرداند.',
+        'unsupported-sheet': 'گوگل پاسخ داد، اما این آدرس از اتصال حسابداری ژوفل پشتیبانی نمی‌کند.',
+      };
+      status.textContent = messages[error.message] || 'سرور اتصال را تأیید نکرد.';
+      const endpoint = googleDeploymentUrl(connection.scriptUrl);
+      if (endpoint && /^connect-/.test(error.message)) {
+        check.href = endpoint;
+        check.hidden = false;
+      }
     } finally {
       button.disabled = false;
     }
