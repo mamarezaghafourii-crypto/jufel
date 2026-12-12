@@ -309,33 +309,11 @@ textarea.input { height: 88px; padding: 12px 16px; resize: none; line-height: 1.
 .sup-chips .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .skip-note { text-align: center; color: var(--ink-3); font-size: 13.5px; margin-top: 14px; }
 
-/* ---------- قیمت‌گذاری: برچسب کرافت ---------- */
-.tag-wrap { display: flex; justify-content: center; padding: 4px 0 22px; }
-.tag-hang { position: relative; transform-origin: 50% 0; transform: rotate(-3deg); animation: swing 1.5s cubic-bezier(.3, .6, .3, 1) both; }
-.tag-hang .string { display: block; width: 120px; height: 44px; margin: 0 auto -12px; color: var(--ink-3); }
-.tag {
-  position: relative; width: min(300px, 78vw); padding: 44px 26px 24px; text-align: center; color: var(--kraft-ink);
-  background:
-    radial-gradient(circle at 50% 22px, var(--bg) 8px, transparent 8.5px),
-    repeating-linear-gradient(115deg, rgba(0, 0, 0, .018) 0 2px, transparent 2px 5px),
-    var(--kraft);
-  clip-path: polygon(22% 0, 78% 0, 100% 16%, 100% 100%, 0 100%, 0 16%);
-  border-radius: 4px 4px 14px 14px;
-  filter: drop-shadow(0 16px 20px rgba(59, 42, 23, .25));
-}
-.tag::before { content: ''; position: absolute; top: 12px; left: 50%; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; border: 2px solid rgba(59, 42, 23, .35); }
-.tag .for { font-size: 15px; font-weight: 650; opacity: .8; }
-.tag .big { font-size: 42px; font-weight: 900; line-height: 1.15; margin: 4px 0 0; word-break: break-word; }
-.tag .cur { font-size: 15px; font-weight: 700; opacity: .75; }
-.tag .rule { height: 0; border-top: 1.5px dashed rgba(59, 42, 23, .3); margin: 14px 0 10px; }
-.tag .pf { font-size: 14px; font-weight: 700; }
-@keyframes swing {
-  0% { transform: rotate(-16deg) translateY(-18px); opacity: 0; }
-  30% { transform: rotate(7deg); opacity: 1; }
-  55% { transform: rotate(-5deg); }
-  78% { transform: rotate(-1deg); }
-  100% { transform: rotate(-3deg); }
-}
+/* ---------- قیمت‌گذاری ---------- */
+.pricing-result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; padding: 8px 14px; border-radius: var(--r-sm); background: var(--kraft); color: var(--kraft-ink); }
+.pricing-result small { display: block; font-size: 12px; }
+.pricing-result b { font-size: 19px; font-weight: 850; overflow-wrap: anywhere; }
+.pricing-result .profit-margin { grid-column: 1 / -1; margin: 0; }
 .markup { background: var(--surface); border-radius: var(--r-md); padding: 14px; box-shadow: var(--shadow); margin-bottom: 14px; }
 .markup .mh { display: flex; justify-content: space-between; align-items: center; font-weight: 750; margin-bottom: 10px; }
 .markup .mh b { color: var(--accent); font-size: 18px; }
@@ -350,6 +328,20 @@ textarea.input { height: 88px; padding: 12px 16px; resize: none; line-height: 1.
 .receipt .ln.total b { font-size: 17px; font-weight: 850; }
 .receipt .ln.gain b, .receipt .ln.gain span { color: var(--leaf); }
 .receipt .sub-ln { font-size: 13px; color: var(--ink-3); padding: 0 0 10px; margin-top: -6px; border-bottom: 1px solid var(--line); line-height: 1.8; }
+.snapp-field { margin: 16px 0 0; }
+.receipt .snapp-price { align-items: center; }
+.snapp-price .input { width: min(45%, 160px); height: 40px; }
+.pricing-section { margin: 12px 0; }
+.pricing-section h3 { margin: 0; font-size: 16px; }
+.pricing-section .ln.total { display: flex; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pricing-section .ln.total b { font-size: 17px; }
+.rate-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; margin-bottom: 12px; }
+.rate-field .field, .manual-price { margin-bottom: 0; }
+.rate-amount { padding-bottom: 5px; font-size: 13px; color: var(--ink-2); }
+.rate-amount small { display: block; }
+.rate-amount b { font-size: 15px; color: var(--ink); }
+.rate-field .input[aria-invalid="true"] { border-color: var(--accent); }
+.manual-price { margin-top: 12px; }
 .foot-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .foot-actions .btn { width: 100%; }
 

@@ -31,20 +31,39 @@
     return increment ? Math.ceil(price / increment) * increment : Math.round(price);
   }
 
-  function calculateTotals(order, roundTo) {
+  function calculateTotals(order, roundTo, savedPrice) {
     const flowers = sumItems(order.flowers);
     const packs = sumItems(order.packs);
     const supplies = order.supplies.reduce((sum, item) => sum + item.unit, 0);
-    const cost = flowers + packs + supplies;
-    const price = cost ? roundPrice(cost * (1 + order.markup / 100), roundTo) : 0;
+    const snapp = order.snapp || 0;
+    const commissionRate = order.commissionRate || 0;
+    const holdingRate = order.holdingRate || 0;
+    const manual = order.manualPrice != null;
+    const directCost = flowers + packs + supplies + snapp;
+    const holding = Math.round(directCost * holdingRate / 100);
+    const preCommission = directCost + holding;
+    const price = savedPrice ?? order.manualPrice ?? roundPrice(
+      preCommission * (1 + order.markup / 100) / (1 - commissionRate / 100), roundTo
+    );
+    const commission = Math.round(price * commissionRate / 100);
+    const cost = preCommission + commission;
+    const profit = price - cost;
 
     return {
       fl: flowers,
       pk: packs,
       sp: supplies,
+      snapp,
+      directCost,
+      commissionRate,
+      commission,
+      holdingRate,
+      holding,
       cost,
       price,
-      profit: price - cost,
+      profit,
+      margin: price > 0 ? profit / price : null,
+      manual,
       stems: order.flowers.reduce((sum, item) => sum + stemsOf(item), 0),
     };
   }

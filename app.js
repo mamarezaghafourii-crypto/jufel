@@ -339,13 +339,16 @@
   }
 
   // ---------- ورودی مبلغ با جداکننده‌ی هزارگان ----------
-  function bindMoney(inp, onChange) {
+  function bindMoney(inp, onChange, allowZero = false) {
     inp.addEventListener('input', () => {
       const v = num(inp.value);
-      inp.value = v ? fa(v) : '';
-      onChange(v);
+      const empty = !/\d/.test(toEn(inp.value));
+      inp.value = v || (allowZero && !empty) ? fa(v) : '';
+      onChange(allowZero && empty ? null : v);
     });
-    inp.addEventListener('focus', () => setTimeout(() => inp.setSelectionRange(inp.value.length, inp.value.length), 0));
+    inp.addEventListener('focus', () => setTimeout(() => {
+      if (inp.selectionStart === inp.selectionEnd) inp.setSelectionRange(inp.value.length, inp.value.length);
+    }, 0));
   }
 
   // ==========================================================
@@ -358,6 +361,7 @@
     return { id: uid(), customer: '', phone: '', due: '', note: '', flowers: [], packs: [], supplies: [], markup: settings.markup, createdAt: new Date().toISOString(), synced: false };
   }
   const totals = (order = draft) => calculateTotals(order, settings.round);
+  const savedTotals = (order) => calculateTotals(order, settings.round, order.price);
 
   function openWizard(order) {
     draft = order ? JSON.parse(JSON.stringify(order)) : newDraft();
@@ -393,12 +397,18 @@
   function footer() {
     const t = totals();
     if (step === 0) return `<button class="btn block" data-a="next" ${draft.customer.trim() ? '' : 'disabled'} id="w-next">انتخاب گل‌ها</button>`;
-    if (step === 4) return `<div class="foot-actions"><button class="btn block" data-a="save">${ic.cloud} ${settings.scriptUrl ? 'ذخیره در گوگل شیت' : 'ذخیره‌ی سفارش'}</button></div>`;
+    if (step === 4) return `<div class="foot-actions">
+      <div class="pricing-result" aria-live="polite">
+        <div><small>قیمت فروش (تومان)</small><b class="num" id="p-price">${fa(t.price)}</b></div>
+        <div><small>سود خالص (تومان)</small><b class="num" id="p-profit">${fa(t.profit)}</b></div>
+        <small class="profit-margin">حاشیه سود از فروش <span class="num" id="p-margin">${percent(t.margin)}</span></small>
+      </div>
+      <button class="btn block" data-a="save">${ic.cloud} ${settings.scriptUrl ? 'ذخیره در گوگل شیت' : 'ذخیره‌ی سفارش'}</button></div>`;
     const label = { 1: 'بسته‌بندی', 2: 'ملزومات', 3: 'قیمت‌گذاری' }[step];
     const small = step === 1
       ? (t.stems ? `${faD(draft.flowers.length)} نوع گل، ${faD(t.stems)} شاخه` : 'هنوز گلی انتخاب نشده')
       : 'بهای تمام‌شده تا اینجا';
-    return `<div class="sum"><small>${small}</small><b class="num">${fa(t.cost)}</b> <small style="display:inline">تومان</small></div>
+    return `<div class="sum"><small>${small}</small><b class="num">${fa(t.directCost)}</b> <small style="display:inline">تومان</small></div>
       <button class="btn ${step === 3 ? '' : 'dark'}" data-a="next" ${step === 1 && !draft.flowers.length ? 'disabled' : ''}>${step === 3 ? ic.tag : ''}${label}</button>`;
   }
   const refreshFoot = () => { $('#wfoot').innerHTML = footer(); };
@@ -462,11 +472,13 @@
 
   // --- مرحله ۴: ملزومات
   function stepSupplies() {
-    return `<h2 class="step-title">ملزومات سفارش</h2>
+    return `<h2 class="step-title">ملزومات و هزینه‌های سفارش</h2>
       <p class="step-sub">هر چیزی که برای این سفارش خرج کردی؛ مبلغ کل هر مورد را بنویس.</p>
       <div class="sup-chips">${SUPPLIES.map((s) => `<button class="chip" data-a="sup" data-name="${s}" aria-pressed="${draft.supplies.some((x) => x.name === s)}">${s}</button>`).join('')}
       <button class="chip" data-a="sup-custom">${'+ مورد دیگر'}</button></div>
-      <div class="rows" id="sup-rows">${draft.supplies.map(supRow).join('')}</div>`;
+      <div class="rows" id="sup-rows">${draft.supplies.map(supRow).join('')}</div>
+      <label class="field snapp-field"><span>مبلغ اسنپ (تومان)</span>
+        <input class="input num" id="w-snapp" inputmode="numeric" value="${draft.snapp ? fa(draft.snapp) : ''}" placeholder="در صورت پرداخت توسط ژوفل"></label>`;
   }
   function supRow(s, i) {
     return `<div class="row" data-i="${i}">
@@ -476,27 +488,75 @@
   }
 
   // --- مرحله ۵: قیمت‌گذاری
+  const percent = (ratio) => ratio == null ? '—' : ratio.toLocaleString('fa-IR', { style: 'percent', maximumFractionDigits: 2 });
+  const markupLabel = (t) => t.manual ? 'قیمت دستی' : faD(draft.markup) + '٪';
+
   function stepPrice() {
     const t = totals();
     const flLine = draft.flowers.map((x) => `${esc(x.name)} ${qtyLabel(x)}`).join('، ');
-    return `<div class="tag-wrap"><div class="tag-hang">
-        <svg class="string" viewBox="0 0 120 44" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 2C30 14 48 30 60 40C72 30 90 14 116 2"/></svg>
-        <div class="tag"><div class="for">قیمت برای ${esc(draft.customer)}</div>
-          <div class="big num" id="p-price">${fa(t.price)}</div><div class="cur">تومان</div>
-          <div class="rule"></div><div class="pf">سود شما <span class="num" id="p-profit">${fa(t.profit)}</span> تومان</div></div>
-      </div></div>
-      <div class="markup"><div class="mh"><span>درصد سود</span><b class="num" id="p-mk">${faD(draft.markup)}٪</b></div>
-        <div class="opts">${MARKUPS.map((m) => `<button data-a="mk" data-v="${m}" aria-pressed="${draft.markup === m}" class="num">${faD(m)}٪</button>`).join('')}</div></div>
+    return `<h2 class="step-title">قیمت‌گذاری نهایی</h2>
       <div class="receipt">
         <div class="ln"><span>گل‌ها (${faD(t.stems)} شاخه)</span><b class="num">${fa(t.fl)}</b></div>
         ${flLine ? `<div class="sub-ln">${flLine}</div>` : ''}
         <div class="ln"><span>بسته‌بندی</span><b class="num">${fa(t.pk)}</b></div>
         <div class="ln"><span>ملزومات</span><b class="num">${fa(t.sp)}</b></div>
-        <div class="ln total"><span>بهای تمام‌شده</span><b class="num">${fa(t.cost)}</b></div>
-        <div class="ln gain"><span>سود (${faD(draft.markup)}٪${settings.round ? '، گرد شده' : ''})</span><b class="num" id="p-gain">${fa(t.profit)}</b></div>
-        <div class="ln total"><span>قیمت اعلامی به مشتری</span><b class="num" id="p-final">${fa(t.price)}</b></div>
+        <label class="ln snapp-price"><span>مبلغ اسنپ (تومان)</span>
+          <input class="input num" id="p-snapp" inputmode="numeric" value="${t.snapp ? fa(t.snapp) : ''}" placeholder="۰"></label>
+        <div class="ln total"><span>جمع هزینه‌های مستقیم</span><b class="num" id="p-direct-cost">${fa(t.directCost)}</b></div>
+      </div>
+      <div class="markup pricing-section">
+        <h3 class="mh">هزینه‌های درصدی</h3>
+        ${rateField('commission', 'کارمزد سایت', t.commissionRate, t.commission, 'از قیمت فروش')}
+        ${rateField('holding', 'خواب پول', t.holdingRate, t.holding, 'از هزینه‌های مستقیم')}
+        <div class="ln total"><span>بهای تمام‌شده</span><b class="num" id="p-cost">${fa(t.cost)}</b></div>
+      </div>
+      <div class="markup pricing-section">
+        <div class="mh"><span>سود مجموعه</span><b class="num" id="p-mk">${markupLabel(t)}</b></div>
+        <div class="opts">${MARKUPS.map((m) => `<button data-a="mk" data-v="${m}" aria-pressed="${!t.manual && draft.markup === m}" class="num">${faD(m)}٪</button>`).join('')}</div>
+        <label class="field manual-price"><span>قیمت فروش دستی (تومان)</span>
+          <input class="input num" id="p-manual" inputmode="numeric" value="${t.manual ? fa(draft.manualPrice) : ''}" placeholder="مبلغ نهایی دلخواه"></label>
       </div>
       <div style="display:flex;gap:10px;margin-top:14px"><button class="btn ghost" style="flex:1" data-a="copy-msg">${ic.copy} کپی متن برای مشتری</button></div>`;
+  }
+
+  function rateField(key, label, rate, amount, basis) {
+    return `<div class="rate-field"><label class="field"><span>${label} (٪)</span>
+      <input class="input num" id="p-${key}" inputmode="decimal" value="${rate ? faD(rate).replace('.', '٫') : ''}" placeholder="۰" aria-describedby="p-${key}-hint"></label>
+      <div class="rate-amount"><small id="p-${key}-hint">${basis}</small>
+        <b class="num" id="p-${key}-amount">${fa(amount)}</b> تومان</div></div>`;
+  }
+
+  function refreshPricing() {
+    const t = totals();
+    $('#p-mk').textContent = markupLabel(t);
+    for (const [id, value] of Object.entries({
+      'p-price': t.price, 'p-profit': t.profit, 'p-cost': t.cost,
+      'p-direct-cost': t.directCost,
+      'p-commission-amount': t.commission, 'p-holding-amount': t.holding,
+    })) {
+      $(`#${id}`).textContent = fa(value);
+    }
+    $('#p-margin').textContent = percent(t.margin);
+    document.querySelectorAll('[data-a="mk"]').forEach((button) => {
+      button.setAttribute('aria-pressed', !t.manual && Number(button.dataset.v) === draft.markup);
+    });
+    const invalid = !$('#p-commission').validity.valid || !$('#p-holding').validity.valid;
+    $('[data-a="save"]').disabled = invalid;
+    $('[data-a="copy-msg"]').disabled = invalid;
+  }
+
+  function bindRate(key, max, hint, error) {
+    const input = $(`#p-${key}`);
+    input.addEventListener('input', () => {
+      const raw = toEn(input.value.trim()).replace('٫', '.');
+      const rate = Number(raw);
+      const valid = /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})?$/.test(raw) && Number.isFinite(rate) && rate < max;
+      input.setCustomValidity(valid ? '' : error);
+      input.setAttribute('aria-invalid', !valid);
+      $(`#p-${key}-hint`).textContent = valid ? hint : error;
+      if (valid) draft[key + 'Rate'] = rate;
+      refreshPricing();
+    });
   }
 
   // ---------- اتصال رویدادهای هر مرحله ----------
@@ -518,7 +578,16 @@
       q.addEventListener('input', () => { query = q.value; refreshGrid(); });
     }
     if (step === 2) bindRows('#pack-rows', draft.packs, true);
-    if (step === 3) bindRows('#sup-rows', draft.supplies, false);
+    if (step === 3) {
+      bindRows('#sup-rows', draft.supplies, false);
+      bindMoney($('#w-snapp'), (value) => { draft.snapp = value; refreshFoot(); });
+    }
+    if (step === 4) {
+      bindMoney($('#p-snapp'), (value) => { draft.snapp = value; refreshPricing(); });
+      bindRate('commission', 100, 'از قیمت فروش', 'درصد باید کمتر از ۱۰۰ باشد');
+      bindRate('holding', Number.MAX_SAFE_INTEGER, 'از هزینه‌های مستقیم', 'درصد را با حداکثر دو رقم اعشار وارد کن');
+      bindMoney($('#p-manual'), (value) => { draft.manualPrice = value; refreshPricing(); }, true);
+    }
   }
   function bindRows(sel, arr, hasQty) {
     const wrap = $(sel);
@@ -684,7 +753,7 @@
   // --- جزئیات سفارش ثبت‌شده
   function orderSheet(id) {
     const o = orders.find((x) => x.id === id); if (!o) return;
-    const t = totals(o);
+    const t = savedTotals(o);
     const items = [
       ...o.flowers.map((x) => [`${x.name}، ${qtyLabel(x)}`, fa(x.qty * x.unit)]),
       ...o.packs.map((x) => [`${PACKS.find(([k]) => k === x.type)[1]}${x.label ? ' (' + x.label + ')' : ''}${x.qty > 1 ? ' ×' + faD(x.qty) : ''}`, fa(x.qty * x.unit)]),
@@ -697,8 +766,11 @@
       ${o.note ? `<p style="font-size:14px;color:var(--ink-2);margin:4px 0 8px">${esc(o.note)}</p>` : ''}
       <div class="detail-items">${items.map(([a, b]) => `<div class="it"><span>${esc(a)}</span><span class="num">${b}</span></div>`).join('')}</div>
       <div class="receipt" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px">
+        ${t.snapp ? `<div class="ln"><span>اسنپ</span><b class="num">${fa(t.snapp)}</b></div>` : ''}
+        ${t.commissionRate ? `<div class="ln"><span>کارمزد سایت (${percent(t.commissionRate / 100)})</span><b class="num">${fa(t.commission)}</b></div>` : ''}
+        ${t.holdingRate ? `<div class="ln"><span>خواب پول (${percent(t.holdingRate / 100)})</span><b class="num">${fa(t.holding)}</b></div>` : ''}
         <div class="ln"><span>بهای تمام‌شده</span><b class="num">${fa(t.cost)}</b></div>
-        <div class="ln gain"><span>سود ${faD(o.markup)}٪</span><b class="num">${fa(o.profit)}</b></div>
+        <div class="ln gain"><span>سود خالص (${percent(t.margin)})</span><b class="num">${fa(t.profit)}</b></div>
         <div class="ln total"><span>قیمت اعلامی</span><b class="num">${fa(o.price)}</b></div></div>
       <div class="foot-actions">
         ${o.synced ? '' : `<button class="btn" data-s="sync">${ic.cloud} ارسال به گوگل شیت</button>`}
@@ -756,7 +828,7 @@
     } finally { clearTimeout(to); }
   }
   function orderPayload(o) {
-    const t = totals(o);
+    const t = savedTotals(o);
     return {
       id: o.id, customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
       date: jDate(o.createdAt, { year: 'numeric', month: '2-digit', day: '2-digit' }),
@@ -764,18 +836,24 @@
       flowers: o.flowers.map((x) => (x.per === 'bunch' ? { name: `${x.name} (بسته ${faD(x.size)}تایی)`, qty: x.qty, unit: x.unit } : { id: x.fid, name: x.name, qty: x.qty, unit: x.unit })),
       packs: o.packs.map((x) => ({ name: PACKS.find(([k]) => k === x.type)[1] + (x.label ? ' - ' + x.label : ''), qty: x.qty, unit: x.unit })),
       supplies: o.supplies.map((x) => ({ name: x.name || 'مورد دیگر', qty: 1, unit: x.unit })),
-      totals: { flowers: t.fl, packs: t.pk, supplies: t.sp, cost: t.cost, profit: o.profit, price: o.price },
+      pricing: {
+        manualPrice: t.manual ? t.price : null, snapp: t.snapp,
+        commissionRate: t.commissionRate / 100, commission: t.commission,
+        holdingRate: t.holdingRate / 100, holding: t.holding, margin: t.margin,
+      },
+      totals: { flowers: t.fl, packs: t.pk, supplies: t.sp, cost: t.cost, profit: t.profit, price: t.price },
     };
   }
   async function syncOrder(o, loud) {
     try {
-      await api('saveOrder', { order: orderPayload(o) });
+      const action = o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
+      await api(action, { order: orderPayload(o) });
       o.synced = true; saveOrders();
       if (loud) toast('در گوگل شیت ذخیره شد');
       return true;
     } catch (e) {
       o.synced = false; saveOrders();
-      if (loud) toast(e.message === 'no-url' ? 'اول آدرس گوگل شیت را در تنظیمات وارد کن' : e.message === 'bad-token' ? 'رمز اتصال اشتباه است' : 'اتصال به گوگل شیت برقرار نشد؛ سفارش روی گوشی ذخیره ماند');
+      if (loud) toast(e.message === 'no-url' ? 'اول آدرس گوگل شیت را در تنظیمات وارد کن' : e.message === 'bad-token' ? 'رمز اتصال اشتباه است' : e.message === 'unknown-action' ? 'سفارش روی گوشی ذخیره شد؛ برای ارسال، نسخهٔ جدید اتصال گوگل شیت لازم است' : 'اتصال به گوگل شیت برقرار نشد؛ سفارش روی گوشی ذخیره ماند');
       return false;
     }
   }
@@ -857,12 +935,9 @@
       case 'rm-sup': draft.supplies.splice(Number(b.dataset.i), 1); renderWizard(); break;
       case 'mk': {
         draft.markup = Number(b.dataset.v);
-        const t = totals();
-        document.querySelectorAll('[data-a="mk"]').forEach((x) => x.setAttribute('aria-pressed', x === b));
-        $('#p-mk').textContent = faD(draft.markup) + '٪';
-        ['#p-price', '#p-final'].forEach((s) => { $(s).textContent = fa(t.price); });
-        ['#p-profit', '#p-gain'].forEach((s) => { $(s).textContent = fa(t.profit); });
-        $('.ln.gain span').textContent = `سود (${faD(draft.markup)}٪${settings.round ? '، گرد شده' : ''})`;
+        draft.manualPrice = null;
+        $('#p-manual').value = '';
+        refreshPricing();
         break;
       }
       case 'copy-msg': { const t = totals(); copyMsg({ ...draft, price: t.price }); break; }
