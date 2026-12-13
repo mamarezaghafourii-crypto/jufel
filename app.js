@@ -8,7 +8,7 @@
   const market = window.JufelMarket;
   const previewFeed = window.JUFEL_PREVIEW_FEED;
   const marketInterval = 5 * 60 * 1000;
-  const appVersion = 18;
+  const appVersion = 19;
   const jufelSheet = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
   const previousJufelSheet = 'https://script.google.com/macros/s/AKfycbwIf0VFshsdYHCE4WXPoEVgQ17ToFepSSLDjbVWhKNEK8pgCbE/exec';
   const accountingRelay = 'https://accounting-relay-production.up.railway.app/accounting';
@@ -34,7 +34,8 @@
   const pendingPrices = new Map(store.get('pending-prices', []).map((row) => [row.id, row]));
   let messageTemplate = store.get('customer-message-template', '');
   const saveOrders = () => store.set('orders', orders);
-  const isFinalOrder = (order) => order.status === 'final';
+  const isExpense = (order) => order.status === 'expense';
+  const isFinalOrder = (order) => order.status === 'final' || isExpense(order);
   const pendingOrders = () => orders.filter((order) => isFinalOrder(order) && !order.synced);
   const savePrices = () => store.set('prices', prices);
 
@@ -47,8 +48,10 @@
   const faD = (n) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const todayISO = () => new Date().toISOString().slice(0, 10);
-  const jDate = (d, opt) => new Date(d).toLocaleDateString('fa-IR-u-ca-persian', opt || { day: 'numeric', month: 'long' });
-  const jMonthKey = (d) => new Date(d).toLocaleDateString('en-US-u-ca-persian', { year: 'numeric', month: 'numeric' });
+  const jDate = (d, opt) => new Date(d).toLocaleDateString('fa-IR-u-ca-persian',
+    { timeZone: 'Asia/Tehran', ...(opt || { day: 'numeric', month: 'long' }) });
+  const jMonthKey = (d) => new Date(d).toLocaleDateString('en-US-u-ca-persian',
+    { timeZone: 'Asia/Tehran', year: 'numeric', month: 'numeric' });
   function ago(iso) {
     if (!iso) return '';
     const days = Math.round((new Date(todayISO()) - new Date(iso.slice(0, 10))) / 864e5);
@@ -83,7 +86,7 @@
   };
   const PACKS = [['box', 'باکس'], ['vase', 'گلدان'], ['paper', 'کاغذ و کرافت'], ['basket', 'سبد']];
   const SUPPLIES = ['اسفنج گل (فوم)', 'ربان', 'کارت پیام', 'سلفون و تور', 'سیم و چسب', 'اسپری و رنگ', 'پیک', 'دستمزد'];
-  const MARKUPS = [30, 40, 50, 70, 100];
+  const MAX_MARKUP = 500;
   const SWATCH = ['#E0607E', '#F4B4C4', '#F58A3A', '#F7D34B', '#8FB3E8', '#9B6BD1', '#FFFFFF', '#6E9A5C'];
 
   // ---------- گل‌ها ----------
@@ -170,6 +173,8 @@
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     const mk = jMonthKey(new Date());
     const month = orders.filter((o) => isFinalOrder(o) && jMonthKey(o.createdAt) === mk);
+    const expenses = month.filter(isExpense);
+    const mExpense = expenses.reduce((s, o) => s + o.cost, 0);
     const mProfit = month.reduce((s, o) => s + o.profit, 0);
     const list = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
@@ -189,14 +194,16 @@
         <button class="btn" data-a="new">${ic.plus} ثبت اولین سفارش</button></div>`;
     }
     if (month.length) {
-      h += `<div class="month"><span>${faD(month.length)} سفارش در ${jDate(new Date(), { month: 'long' })}</span><span>سود <b class="num">${fa(mProfit)}</b> تومان</span></div>`;
+      h += `<div class="month"><span>${faD(month.length - expenses.length)} سفارش در ${jDate(new Date(), { month: 'long' })}</span>
+        <span>سود خالص <b class="num">${fa(mProfit)}</b> تومان</span>
+        ${expenses.length ? `<small>هزینه ژوفل <b class="num">${fa(mExpense)}</b> تومان</small>` : ''}</div>`;
     }
     h += '<div class="list">' + list.map((o) => {
       const stems = o.flowers.reduce((s, x) => s + stemsOf(x), 0);
       return `<button class="order" data-a="open-order" data-id="${esc(o.id)}">${bunch(o)}
-        <div style="min-width:0"><div class="who">${esc(o.customer)}</div><div class="meta">${jDate(o.createdAt)}، ${faD(stems)} شاخه</div></div>
-        <div class="money"><div class="price num">${fa(o.price)}</div><div class="profit">${isFinalOrder(o)
-          ? `<i class="dot ${o.synced ? '' : 'pending'}" title="${o.synced ? 'در گوگل شیت ذخیره شده' : 'در انتظار ارسال'}"></i><span>سود <span class="num">${fa(o.profit)}</span></span>`
+        <div style="min-width:0"><div class="who">${esc(o.expense?.topic || o.customer)}</div><div class="meta">${jDate(o.createdAt)}${o.expense ? '' : `، ${faD(stems)} شاخه`}</div></div>
+        <div class="money"><div class="price num">${fa(isExpense(o) ? o.cost : o.price)}</div><div class="profit">${isFinalOrder(o)
+          ? `<i class="dot ${o.synced ? '' : 'pending'}" title="${o.synced ? 'در گوگل شیت ذخیره شده' : 'در انتظار ارسال'}"></i><span>${isExpense(o) ? 'هزینه ژوفل' : `سود <span class="num">${fa(o.profit)}</span>`}</span>`
           : `<span>${o.cloudSynced ? 'پیش‌سفارش آنلاین' : o.status === 'draft' ? 'پیش‌نویس' : 'نیاز به نهایی‌کردن'}</span>`}</div></div>
       </button>`;
     }).join('') + '</div>';
@@ -358,7 +365,7 @@
 
   function bindSettings() {
     const upd = () => {
-      settings.markup = Math.min(500, num($('#s-markup').value)) || 0;
+      settings.markup = Math.min(MAX_MARKUP, num($('#s-markup').value)) || 0;
       settings.shopName = $('#s-shop').value.trim();
       store.set('settings', settings);
     };
@@ -403,6 +410,7 @@
 
   function openWizard(order) {
     draft = order ? JSON.parse(JSON.stringify(order)) : newDraft();
+    if (!Number.isFinite(draft.markup)) draft.markup = settings.markup;
     step = order ? 4 : 0; cat = 'all'; query = '';
     renderWizard();
     $('#wiz').classList.add('open');
@@ -437,20 +445,21 @@
     if (step === 0) return `<button class="btn block" data-a="next" ${draft.customer.trim() ? '' : 'disabled'} id="w-next">انتخاب گل‌ها</button>`;
     if (step === 4) return `<div class="foot-actions">
       <div class="pricing-result" aria-live="polite">
-        <div><small>قیمت فروش (تومان)</small><b class="num" id="p-price">${fa(t.price)}</b></div>
-        <div><small>سود خالص (تومان)</small><b class="num" id="p-profit">${fa(t.profit)}</b></div>
-        <small class="profit-margin">حاشیه سود از فروش <span class="num" id="p-margin">${percent(t.margin)}</span></small>
+        <div id="p-sale-result" ${draft.expense ? 'hidden' : ''}><small>قیمت فروش (تومان)</small><b class="num" id="p-price">${fa(t.price)}</b></div>
+        <div id="p-profit-result" ${draft.expense ? 'hidden' : ''}><small>سود خالص (تومان)</small><b class="num" id="p-profit">${fa(t.profit)}</b></div>
+        <small class="profit-margin" id="p-margin-result" ${draft.expense ? 'hidden' : ''}>حاشیه سود از فروش <span class="num" id="p-margin">${percent(t.margin)}</span></small>
+        <div class="expense-result" id="p-expense-result" ${draft.expense ? '' : 'hidden'}><small>هزینه ژوفل (تومان)</small><b class="num" id="p-expense-total">${fa(t.expense)}</b></div>
       </div>
       <div class="order-save-actions">
         <button class="btn ghost" data-a="save-quote">ذخیره پیش‌نویس</button>
-        <button class="btn" data-a="finalize-order">ثبت نهایی سفارش</button>
+        <button class="btn" data-a="finalize-order">${draft.expense ? 'ثبت هزینه' : 'ثبت نهایی سفارش'}</button>
       </div></div>`;
     const label = { 1: 'بسته‌بندی', 2: 'ملزومات', 3: 'قیمت‌گذاری' }[step];
     const small = step === 1
       ? (t.stems ? `${faD(draft.flowers.length)} نوع گل، ${faD(t.stems)} شاخه` : 'هنوز گلی انتخاب نشده')
       : 'بهای تمام‌شده تا اینجا';
     return `<div class="sum"><small>${small}</small><b class="num">${fa(t.directCost)}</b> <small style="display:inline">تومان</small></div>
-      <button class="btn ${step === 3 ? '' : 'dark'}" data-a="next" ${step === 1 && !draft.flowers.length ? 'disabled' : ''}>${step === 3 ? ic.tag : ''}${label}</button>`;
+      <button class="btn ${step === 3 ? '' : 'dark'}" data-a="next">${step === 3 ? ic.tag : ''}${label}</button>`;
   }
   const refreshFoot = () => { $('#wfoot').innerHTML = footer(); };
 
@@ -458,7 +467,7 @@
   function stepCustomer() {
     return `<h2 class="step-title">سفارش برای چه کسی است؟</h2>
       <p class="step-sub">اسم سفارش‌دهنده، نام پروژه در گوگل شیت هم می‌شود.</p>
-      <label class="field"><span>اسم سفارش‌دهنده</span><input class="input big" id="w-name" value="${esc(draft.customer)}" placeholder="مثلاً سارا محمدی" autocomplete="off" enterkeyhint="next"></label>
+      <label class="field"><span>اسم سفارش‌دهنده یا موضوع هزینه</span><input class="input big" id="w-name" value="${esc(draft.customer)}" placeholder="مثلاً سارا محمدی یا خرید گلدان" autocomplete="off" enterkeyhint="next"></label>
       <label class="field"><span>شماره تماس (اختیاری)</span><input class="input num" id="w-phone" inputmode="tel" dir="ltr" style="text-align:right" value="${esc(draft.phone)}" placeholder="۰۹۱۲..."></label>
       <label class="field"><span>زمان تحویل (اختیاری)</span><input class="input" id="w-due" value="${esc(draft.due)}" placeholder="مثلاً پنجشنبه ساعت ۶ عصر"></label>
       <label class="field"><span>یادداشت (اختیاری)</span><textarea class="input" id="w-note" placeholder="رنگ‌بندی، متن کارت، آدرس…">${esc(draft.note)}</textarea></label>`;
@@ -530,10 +539,9 @@
 
   // --- مرحله ۵: قیمت‌گذاری
   const percent = (ratio) => ratio == null ? '—' : ratio.toLocaleString('fa-IR', { style: 'percent', maximumFractionDigits: 2 });
-  const markupLabel = (t) => t.manual ? 'قیمت دستی' : faD(draft.markup) + '٪';
-
   function stepPrice() {
     const t = totals();
+    const maxMarkup = Math.max(MAX_MARKUP, draft.markup);
     const flLine = draft.flowers.map((x) => `${esc(x.name)} ${qtyLabel(x)}`).join('، ');
     return `<h2 class="step-title">قیمت‌گذاری نهایی</h2>
       <div class="receipt">
@@ -545,19 +553,33 @@
           <input class="input num" id="p-snapp" inputmode="numeric" value="${t.snapp ? fa(t.snapp) : ''}" placeholder="۰"></label>
         <div class="ln total"><span>جمع هزینه‌های مستقیم</span><b class="num" id="p-direct-cost">${fa(t.directCost)}</b></div>
       </div>
+      <div id="p-sale-controls" ${draft.expense ? 'hidden' : ''}>
       <div class="markup pricing-section">
         <h3 class="mh">هزینه‌های درصدی</h3>
-        ${rateField('commission', 'کارمزد سایت', t.commissionRate, t.commission, 'از قیمت فروش')}
-        ${rateField('holding', 'خواب پول', t.holdingRate, t.holding, 'از هزینه‌های مستقیم')}
+        ${rateField('commission', 'کارمزد سایت', draft.commissionRate, t.commission, 'از قیمت فروش')}
+        ${rateField('holding', 'خواب پول', draft.holdingRate, t.holding, 'از هزینه‌های مستقیم')}
         <div class="ln total"><span>بهای تمام‌شده</span><b class="num" id="p-cost">${fa(t.cost)}</b></div>
       </div>
       <div class="markup pricing-section">
-        <div class="mh"><span>سود مجموعه</span><b class="num" id="p-mk">${markupLabel(t)}</b></div>
-        <div class="opts">${MARKUPS.map((m) => `<button data-a="mk" data-v="${m}" aria-pressed="${!t.manual && draft.markup === m}" class="num">${faD(m)}٪</button>`).join('')}</div>
+        <div class="mh"><label for="p-markup">درصد سود مجموعه</label><b class="num" id="p-mk"></b></div>
+        <input class="markup-range" type="range" id="p-markup" min="0" max="${maxMarkup}" step="1" value="${draft.markup}">
+        <div class="range-ends" aria-hidden="true"><span>۰٪</span><span>${faD(maxMarkup)}٪</span></div>
         <label class="field manual-price"><span>قیمت فروش دستی (تومان)</span>
-          <input class="input num" id="p-manual" inputmode="numeric" value="${t.manual ? fa(draft.manualPrice) : ''}" placeholder="مبلغ نهایی دلخواه"></label>
+          <input class="input num" id="p-manual" inputmode="numeric" value="${draft.manualPrice != null ? fa(draft.manualPrice) : ''}" placeholder="مبلغ نهایی دلخواه"></label>
       </div>
-      <button class="btn ghost block order-message-button" data-a="order-message">ارسال اطلاعات</button>`;
+      <button class="btn ghost block order-message-button" data-a="order-message">ارسال اطلاعات</button>
+      </div>
+      <div class="markup pricing-section">
+        <label class="expense-toggle" for="p-expense"><span>هزینه ژوفل</span>
+          <input type="checkbox" role="switch" id="p-expense" ${draft.expense ? 'checked' : ''} ${isFinalOrder(draft) ? 'disabled' : ''}></label>
+        <div id="p-expense-fields" ${draft.expense ? '' : 'hidden'}>
+          <label class="field"><span>موضوع هزینه</span>
+            <input class="input" id="p-expense-topic" maxlength="160" value="${esc(draft.expense?.topic ?? draft.customer.trim().slice(0, 160))}" placeholder="مثلاً خرید ملزومات، نمونه‌کار یا هدیه"></label>
+          <label class="field"><span>مبلغ پرداختی (تومان)</span>
+            <input class="input num" id="p-expense-amount" inputmode="numeric" value="${draft.expense?.amount != null ? fa(draft.expense.amount) : ''}" placeholder="${fa(t.directCost)}" aria-describedby="p-expense-hint"></label>
+          <small id="p-expense-hint">اگر مبلغ را خالی بگذاری، جمع هزینه‌های مستقیم ثبت می‌شود.</small>
+        </div>
+      </div>`;
   }
 
   function rateField(key, label, rate, amount, basis) {
@@ -569,21 +591,31 @@
 
   function refreshPricing() {
     const t = totals();
-    $('#p-mk').textContent = markupLabel(t);
+    const slider = $('#p-markup');
+    const markupPercent = faD(draft.markup) + '٪';
+    $('#p-mk').textContent = t.manual ? 'قیمت دستی' : markupPercent;
+    slider.setAttribute('aria-valuetext', markupPercent);
+    slider.style.setProperty('--range-fill', (100 * draft.markup / Number(slider.max)) + '%');
     for (const [id, value] of Object.entries({
       'p-price': t.price, 'p-profit': t.profit, 'p-cost': t.cost,
-      'p-direct-cost': t.directCost,
+      'p-direct-cost': t.directCost, 'p-expense-total': t.expense,
       'p-commission-amount': t.commission, 'p-holding-amount': t.holding,
     })) {
       $(`#${id}`).textContent = fa(value);
     }
     $('#p-margin').textContent = percent(t.margin);
-    document.querySelectorAll('[data-a="mk"]').forEach((button) => {
-      button.setAttribute('aria-pressed', !t.manual && Number(button.dataset.v) === draft.markup);
-    });
+    const expense = Boolean(draft.expense);
+    for (const id of ['p-sale-controls', 'p-sale-result', 'p-profit-result', 'p-margin-result']) $(`#${id}`).hidden = expense;
+    $('#p-expense-fields').hidden = !expense;
+    $('#p-expense-result').hidden = !expense;
+    $('#p-expense-amount').placeholder = fa(t.directCost);
     const invalid = !$('#p-commission').validity.valid || !$('#p-holding').validity.valid;
-    $('[data-a="save-quote"]').disabled = invalid;
-    $('[data-a="finalize-order"]').disabled = invalid;
+    const finalize = $('[data-a="finalize-order"]');
+    finalize.textContent = expense ? 'ثبت هزینه' : 'ثبت نهایی سفارش';
+    finalize.disabled = expense
+      ? !draft.expense.topic.trim() || !Number.isSafeInteger(t.expense) || t.expense <= 0
+      : invalid;
+    $('[data-a="save-quote"]').disabled = !expense && invalid;
     $('[data-a="order-message"]').disabled = invalid;
   }
 
@@ -607,7 +639,11 @@
       const name = $('#w-name');
       name.addEventListener('input', () => {
         draft.customer = name.value;
-        $('#w-next').disabled = !name.value.trim();
+        const max = maxStep();
+        $('#w-next').disabled = max === 0;
+        document.querySelectorAll('.stem [data-step]').forEach((button) => {
+          button.disabled = Number(button.dataset.step) > max;
+        });
         $('.wiz-bar .title').textContent = name.value.trim() || 'سفارش تازه';
       });
       name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && name.value.trim()) go(1); });
@@ -629,6 +665,25 @@
       bindRate('commission', 100, 'از قیمت فروش', 'درصد باید کمتر از ۱۰۰ باشد');
       bindRate('holding', Number.MAX_SAFE_INTEGER, 'از هزینه‌های مستقیم', 'درصد را با حداکثر دو رقم اعشار وارد کن');
       bindMoney($('#p-manual'), (value) => { draft.manualPrice = value; refreshPricing(); }, true);
+      $('#p-markup').addEventListener('input', (e) => {
+        draft.markup = Number(e.target.value);
+        draft.manualPrice = null;
+        $('#p-manual').value = '';
+        refreshPricing();
+      });
+      $('#p-expense').addEventListener('change', (e) => {
+        const amount = $('#p-expense-amount').value;
+        draft.expense = e.target.checked
+          ? { topic: $('#p-expense-topic').value, amount: amount ? num(amount) : null }
+          : null;
+        refreshPricing();
+      });
+      $('#p-expense-topic').addEventListener('input', (e) => {
+        draft.expense.topic = e.target.value;
+        refreshPricing();
+      });
+      bindMoney($('#p-expense-amount'), (value) => { draft.expense.amount = value; refreshPricing(); }, true);
+      refreshPricing();
     }
   }
   function bindRows(sel, arr, hasQty) {
@@ -809,22 +864,23 @@
       ...o.supplies.map((x) => [x.name, fa(x.unit)]),
     ];
     const html = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px">
-        <div><h3 style="margin:0;font-size:22px;font-weight:850">${esc(o.customer)}</h3><div style="color:var(--ink-2);font-size:14px">${jDate(o.createdAt, { weekday: 'long', day: 'numeric', month: 'long' })}${o.due ? '، تحویل: ' + esc(o.due) : ''}</div></div>
+        <div><h3 style="margin:0;font-size:22px;font-weight:850">${esc(o.expense?.topic || o.customer)}</h3><div style="color:var(--ink-2);font-size:14px">${jDate(o.createdAt, { weekday: 'long', day: 'numeric', month: 'long' })}${o.due && !o.expense ? '، تحویل: ' + esc(o.due) : ''}</div></div>
         <span class="pill ${o.synced ? '' : 'pending'}"><i class="dot ${o.synced ? '' : 'pending'}"></i>${syncStatus}</span></div>
       ${o.phone ? `<div style="font-size:14px;margin-bottom:4px"><a class="link" href="tel:${esc(toEn(o.phone))}">${esc(o.phone)}</a></div>` : ''}
       ${o.note ? `<p style="font-size:14px;color:var(--ink-2);margin:4px 0 8px">${esc(o.note)}</p>` : ''}
       <div class="detail-items">${items.map(([a, b]) => `<div class="it"><span>${esc(a)}</span><span class="num">${b}</span></div>`).join('')}</div>
       <div class="receipt" style="box-shadow:none;background:var(--surface-2);margin-bottom:16px">
         ${t.snapp ? `<div class="ln"><span>اسنپ</span><b class="num">${fa(t.snapp)}</b></div>` : ''}
+        ${o.expense ? `<div class="ln total"><span>هزینه ژوفل</span><b class="num">${fa(t.expense)}</b></div>` : `
         ${t.commissionRate ? `<div class="ln"><span>کارمزد سایت (${percent(t.commissionRate / 100)})</span><b class="num">${fa(t.commission)}</b></div>` : ''}
         ${t.holdingRate ? `<div class="ln"><span>خواب پول (${percent(t.holdingRate / 100)})</span><b class="num">${fa(t.holding)}</b></div>` : ''}
         <div class="ln"><span>بهای تمام‌شده</span><b class="num">${fa(t.cost)}</b></div>
         <div class="ln gain"><span>سود خالص (${percent(t.margin)})</span><b class="num">${fa(t.profit)}</b></div>
-        <div class="ln total"><span>قیمت اعلامی</span><b class="num">${fa(o.price)}</b></div></div>
+        <div class="ln total"><span>قیمت اعلامی</span><b class="num">${fa(o.price)}</b></div>`}</div>
       <div class="foot-actions">
         ${final && !o.synced ? `<button class="btn" data-s="sync">${ic.cloud} ارسال به گوگل شیت</button>` : ''}
-        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${final ? 'ویرایش' : 'ویرایش و نهایی‌کردن'}</button><button class="btn ghost" style="flex:1" data-s="order-message">ارسال اطلاعات</button></div>
-        <button class="btn ghost danger" data-s="del">${ic.trash} حذف سفارش</button></div>`;
+        <div style="display:flex;gap:10px"><button class="btn ghost" style="flex:1" data-s="edit">${final ? 'ویرایش' : 'ویرایش و نهایی‌کردن'}</button>${o.expense ? '' : '<button class="btn ghost" style="flex:1" data-s="order-message">ارسال اطلاعات</button>'}</div>
+        ${isExpense(o) ? '' : `<button class="btn ghost danger" data-s="del">${ic.trash} حذف سفارش</button>`}</div>`;
     openSheet(html, (sh) => {
       sh.onclick = async (e) => {
         const b = e.target.closest('[data-s]'); if (!b) return;
@@ -1036,7 +1092,7 @@
   function orderPayload(o) {
     const t = savedTotals(o);
     return {
-      id: o.id, status: isFinalOrder(o) ? 'final' : 'draft', customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
+      id: o.id, status: isFinalOrder(o) ? o.status : 'draft', customer: o.customer.trim(), phone: o.phone, due: o.due, note: o.note,
       date: jDate(o.createdAt, { year: 'numeric', month: '2-digit', day: '2-digit' }),
       createdAt: o.createdAt, updatedAt: o.updatedAt || o.createdAt, markup: o.markup,
       flowers: o.flowers.map((x) => ({ fid: x.fid, flowerName: x.name, qty: x.qty, unit: x.unit,
@@ -1049,20 +1105,23 @@
         commissionRate: t.commissionRate / 100, commission: t.commission,
         holdingRate: t.holdingRate / 100, holding: t.holding, margin: t.margin,
       },
+      ...(o.expense ? { expense: { topic: o.expense.topic.trim(), amount: o.expense.amount } } : {}),
       totals: { flowers: t.fl, packs: t.pk, supplies: t.sp, cost: t.cost, profit: t.profit, price: t.price },
     };
   }
   async function syncOrder(o, loud, accounting = false) {
     if (!isFinalOrder(o)) return false;
     try {
-      const action = accounting || o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
+      const action = isExpense(o) ? 'saveExpense' :
+        accounting || o.manualPrice != null || o.snapp || o.commissionRate || o.holdingRate ? 'saveOrderPricing' : 'saveOrder';
       await api(action, { order: orderPayload(o) });
       o.synced = true; saveOrders();
-      if (loud) toast('در گوگل شیت ذخیره شد');
+      if (loud) toast(isExpense(o) ? 'در برگهٔ هزینه ژوفل ثبت شد' : 'در گوگل شیت ذخیره شد');
       return true;
     } catch (e) {
       o.synced = false; saveOrders();
-      if (loud) toast(e.message === 'no-url' ? 'اول آدرس گوگل شیت را در تنظیمات وارد کن' : e.message === 'bad-token' ? 'رمز اتصال اشتباه است' : e.message === 'unknown-action' ? 'سفارش روی گوشی ذخیره شد؛ برای ارسال، نسخهٔ جدید اتصال گوگل شیت لازم است' : 'اتصال به گوگل شیت برقرار نشد؛ سفارش روی گوشی ذخیره ماند');
+      if (loud) toast(isExpense(o) ? 'هزینه روی گوشی ذخیره شد و پس از اتصال ارسال می‌شود' :
+        e.message === 'no-url' ? 'اول آدرس گوگل شیت را در تنظیمات وارد کن' : e.message === 'bad-token' ? 'رمز اتصال اشتباه است' : e.message === 'unknown-action' ? 'سفارش روی گوشی ذخیره شد؛ برای ارسال، نسخهٔ جدید اتصال گوگل شیت لازم است' : 'اتصال به گوگل شیت برقرار نشد؛ سفارش روی گوشی ذخیره ماند');
       return false;
     }
   }
@@ -1118,7 +1177,8 @@
       note: order.note || '', createdAt: sharedOrderDate(order), updatedAt: order.updatedAt || order.createdAt,
       flowers, packs, supplies: order.supplies, markup: order.markup, snapp: p.snapp || 0,
       commissionRate: (p.commissionRate || 0) * 100, holdingRate: (p.holdingRate || 0) * 100,
-      manualPrice: p.manualPrice ?? null, cost, price, profit, synced: order.status === 'final', cloudSynced: true, legacyTotals };
+      manualPrice: p.manualPrice ?? null, expense: order.expense || null,
+      cost, price, profit, synced: isFinalOrder(order), cloudSynced: true, legacyTotals };
   }
 
   function mergeWorkspaceOrders(incoming) {
@@ -1131,7 +1191,7 @@
         if (local && !isFinalOrder(local)) { merged.delete(local.id); changed = true; }
         continue;
       }
-      if ((remote.status !== 'draft' && remote.status !== 'final') || !remote.totals || !Array.isArray(remote.flowers) ||
+      if ((remote.status !== 'draft' && !isFinalOrder(remote)) || !remote.totals || !Array.isArray(remote.flowers) ||
           !Array.isArray(remote.packs) || !Array.isArray(remote.supplies)) continue;
       if (remote.status === 'draft' && (removedDrafts[remote.id] || (local && isFinalOrder(local)))) continue;
       if (local && (isFinalOrder(local) || remote.status === 'draft')) {
@@ -1587,27 +1647,22 @@
         setTimeout(() => { const rows = document.querySelectorAll('#sup-rows .row'); rows[rows.length - 1]?.querySelector('[data-f="name"]').focus(); }, 60);
         break;
       case 'rm-sup': draft.supplies.splice(Number(b.dataset.i), 1); renderWizard(); break;
-      case 'mk': {
-        draft.markup = Number(b.dataset.v);
-        draft.manualPrice = null;
-        $('#p-manual').value = '';
-        refreshPricing();
-        break;
-      }
       case 'order-message': openOrderMessage({ ...draft, price: totals().price }); break;
       case 'import-message-template': $('#s-message-template').click(); break;
       case 'save-quote':
       case 'finalize-order': {
         const final = b.dataset.a === 'finalize-order';
-        if (final && !draft.flowers.length) { go(1); toast('حداقل یک گل انتخاب کن'); return; }
+        if (final && !draft.expense && !draft.flowers.length) { go(1); toast('حداقل یک گل انتخاب کن'); return; }
         const t = totals();
+        const expense = draft.expense ? { topic: draft.expense.topic.trim(), amount: final ? t.expense : draft.expense.amount } : null;
         const existing = orders.find((order) => order.id === draft.id);
         const copyAsDraft = !final && existing && (isFinalOrder(existing) || existing.synced);
         const now = new Date().toISOString();
         const saved = {
           ...draft, id: copyAsDraft ? uid() : draft.id, createdAt: copyAsDraft ? now : draft.createdAt,
           customer: draft.customer.trim(), supplies: draft.supplies.filter((s) => s.unit || s.name),
-          cost: t.cost, price: t.price, profit: t.profit, status: final ? 'final' : 'draft',
+          expense, cost: t.cost, price: t.price, profit: t.profit,
+          status: final ? (expense ? 'expense' : 'final') : 'draft',
           synced: false, cloudSynced: false, updatedAt: now, legacyTotals: null,
         };
         const previous = orders;
@@ -1624,7 +1679,7 @@
           await syncWorkspace();
           if (tab === 'orders') render();
         } else {
-          toast(final ? 'سفارش نهایی روی گوشی ذخیره شد' : 'پیش‌نویس روی گوشی ذخیره شد');
+          toast(final ? (expense ? 'هزینه روی گوشی ذخیره شد' : 'سفارش نهایی روی گوشی ذخیره شد') : 'پیش‌نویس روی گوشی ذخیره شد');
         }
         break;
       }

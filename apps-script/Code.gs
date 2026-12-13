@@ -10,6 +10,7 @@
 
 const ORDERS = 'سفارش‌ها';
 const PRICES = 'قیمت روز';
+const EXPENSES = 'هزینه ژوفل';
 const APP_ORDERS = 'داده‌های اپ ژوفل';
 const APP_ORDER_HEAD = ['شناسه', 'وضعیت', 'آخرین تغییر', ...Array.from({ length: 8 }, (_, i) => 'جزئیات ' + (i + 1))];
 const ORDER_PAGE_SIZE = 20;
@@ -27,6 +28,7 @@ const PRICING_COLUMNS = [
   { key: 'margin', title: 'حاشیه سود خالص', format: '0.00%' },
 ];
 const PRICE_HEAD = ['شناسه', 'گل', 'قیمت خرید هر شاخه (تومان)', 'تاریخ به‌روزرسانی'];
+const EXPENSE_HEAD = ['تاریخ', 'ماه شمسی', 'موضوع هزینه', 'مبلغ (تومان)', 'یادداشت', 'شناسه'];
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('ژوفل')
@@ -75,7 +77,7 @@ function jufelWorkbook_() {
 
 // ---------------------------------------------------------------
 function doGet() {
-  return json({ ok: true, msg: 'دفتر گل وصل است', sharedOrders: true });
+  return json({ ok: true, msg: 'دفتر گل وصل است', sharedOrders: true, expenses: true });
 }
 
 function doPost(e) {
@@ -92,10 +94,13 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     switch (body.action) {
-      case 'ping': return reply({ ok: true, accounting: true, sharedOrders: true });
+      case 'ping': return reply({ ok: true, accounting: true, sharedOrders: true, expenses: true });
       case 'saveOrder':
       case 'saveOrderPricing':
         if (body.order?.status !== 'final') return reply({ ok: false, error: 'order-not-final' });
+        return reply(saveSharedOrder_(body.order));
+      case 'saveExpense':
+        if (body.order?.status !== 'expense') return reply({ ok: false, error: 'invalid-expense' });
         return reply(saveSharedOrder_(body.order));
       case 'saveDraftOrder':
         if (body.order?.status !== 'draft') return reply({ ok: false, error: 'invalid-order' });
@@ -137,6 +142,7 @@ function setup() {
   lock.waitLock(20000);
   try {
     pricingColumns_(ordersSheet_());
+    expenseSheet_();
     const sh = pricesSheet_();
     if (sh.getLastRow() < 2) {
       const rows = FLOWER_LIST.map(([id, name]) => [id, name, '', '']);
@@ -202,6 +208,51 @@ function pricesSheet_() {
   return sh;
 }
 
+function expenseSheet_() {
+  const ss = jufelWorkbook_();
+  let sheet = ss.getSheetByName(EXPENSES);
+  if (!sheet) {
+    sheet = ss.insertSheet(EXPENSES);
+    sheet.setRightToLeft(true);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, EXPENSE_HEAD.length).setValues([EXPENSE_HEAD])
+      .setFontWeight('bold').setBackground('#2B1A2F').setFontColor('#FFFFFF');
+    sheet.getRange('A:B').setNumberFormat('@');
+    sheet.getRange('D:D').setNumberFormat('#,##0');
+    sheet.getRange('F:F').setNumberFormat('@');
+    sheet.getRange('H1').setValue('جمع هزینه‌های فیلترشده (تومان)').setFontWeight('bold');
+    sheet.getRange('I1').setFormula('=SUBTOTAL(109,D2:D)').setNumberFormat('#,##0').setFontWeight('bold');
+    sheet.setColumnWidths(1, 2, 120);
+    sheet.setColumnWidth(3, 240);
+    sheet.setColumnWidth(4, 140);
+    sheet.setColumnWidth(5, 270);
+    sheet.setColumnWidth(8, 225);
+    sheet.getRange(1, 1, sheet.getMaxRows(), EXPENSE_HEAD.length).createFilter();
+    sheet.hideColumns(6);
+  }
+  if (sheet.getRange(1, 1, 1, EXPENSE_HEAD.length).getValues()[0].join('|') !== EXPENSE_HEAD.join('|')) {
+    throw new Error('Invalid Jufel expenses sheet');
+  }
+  return sheet;
+}
+
+function accountingRow_(sheet, id, column = 1) {
+  const count = (sheet?.getLastRow() || 0) - 1;
+  if (count < 1) return 0;
+  const index = sheet.getRange(2, column, count, 1).getValues().findIndex(([value]) => String(value) === id);
+  return index < 0 ? 0 : index + 2;
+}
+
+function saveExpense_(order) {
+  const sheet = expenseSheet_();
+  const row = accountingRow_(sheet, order.id, 6) || sheet.getLastRow() + 1;
+  sheet.getRange(row, 1, 1, EXPENSE_HEAD.length).setValues([[
+    order.date, order.date.slice(0, 7), sheetText_(order.expense.topic), order.expense.amount,
+    sheetText_(order.note), order.id,
+  ]]);
+  return { ok: true, sheet: EXPENSES };
+}
+
 function appOrdersSheet_(create) {
   const ss = jufelWorkbook_();
   let sheet = ss.getSheetByName(APP_ORDERS);
@@ -230,14 +281,12 @@ function appOrderRows_(sheet) {
     ? sheet.getRange(2, 1, sheet.getLastRow() - 1, APP_ORDER_HEAD.length).getValues() : [];
 }
 
-function writeAppOrder_(sheet, index, id, status, updatedAt, order) {
-  const data = order ? JSON.stringify(order) : '';
+function writeAppOrder_(sheet, index, id, status, updatedAt, data = '') {
   const parts = Array.from({ length: APP_ORDER_HEAD.length - 3 }, (_, i) => {
     const piece = data.slice(i * 40000, (i + 1) * 40000);
     // Prefix each piece so Sheets treats it as text even if it starts with "=" or a digit.
     return piece ? 'j:' + piece : '';
   });
-  if (data.length > parts.length * 40000) return { ok: false, error: 'order-too-large' };
   const row = index < 0 ? sheet.getLastRow() + 1 : index + 2;
   sheet.getRange(row, 1, 1, APP_ORDER_HEAD.length).setValues([[id, status, updatedAt, ...parts]]);
   SpreadsheetApp.flush();
@@ -249,22 +298,52 @@ function orderData_(row) {
   catch { return null; }
 }
 
+function closedOrder_(status) {
+  return status === 'final' || status === 'expense';
+}
+
 function saveSharedOrder_(order) {
   if (!orderId_(order.id) || !order.totals || !Array.isArray(order.flowers) ||
       !Array.isArray(order.packs) || !Array.isArray(order.supplies) || typeof order.customer !== 'string') {
     return { ok: false, error: 'invalid-order' };
   }
+  if (order.status === 'expense') {
+    const topic = typeof order.expense?.topic === 'string' ? order.expense.topic.trim() : '';
+    const amount = order.expense?.amount;
+    const date = String(order.date || '').replace(/[۰-۹]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit));
+    if (!topic || topic.length > 160 || !Number.isSafeInteger(amount) || amount <= 0 ||
+        !/^\d{4}\/(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])$/.test(date)) {
+      return { ok: false, error: 'invalid-expense' };
+    }
+    order = { ...order, date, expense: { topic, amount },
+      totals: { ...order.totals, cost: amount, price: 0, profit: -amount } };
+  } else if (order.status === 'final' && order.expense) {
+    return { ok: false, error: 'invalid-order' };
+  }
+  const updatedAt = orderTime_(order.updatedAt) || new Date().toISOString();
+  const data = JSON.stringify({ ...order, updatedAt });
+  if (data.length > (APP_ORDER_HEAD.length - 3) * 40000) {
+    return { ok: false, error: 'order-too-large' };
+  }
   const sheet = appOrdersSheet_(true);
   const rows = appOrderRows_(sheet);
   const index = rows.findIndex((r) => String(r[0]) === order.id);
   const saved = rows[index];
-  if (order.status === 'draft' && (saved?.[1] === 'final' || saved?.[1] === 'deleted')) return { ok: true, superseded: true };
-  const updatedAt = orderTime_(order.updatedAt) || new Date().toISOString();
+  const savedStatus = saved?.[1];
+  if (order.status === 'draft' && (closedOrder_(savedStatus) || savedStatus === 'deleted')) return { ok: true, superseded: true };
+  if (closedOrder_(order.status) && order.status !== savedStatus) {
+    if (closedOrder_(savedStatus)) return { ok: false, error: 'order-type-conflict' };
+    const previousAccounting = order.status === 'expense'
+      ? accountingRow_(jufelWorkbook_().getSheetByName(ORDERS), order.id)
+      : accountingRow_(jufelWorkbook_().getSheetByName(EXPENSES), order.id, 6);
+    if (previousAccounting) return { ok: false, error: 'order-type-conflict' };
+  }
   if (saved?.[1] === order.status && orderTime_(saved[2]) > updatedAt) return { ok: true, superseded: true };
   let accounting;
   if (order.status === 'final') accounting = saveOrder(order);
-  const backup = writeAppOrder_(sheet, index, order.id, order.status, updatedAt, { ...order, updatedAt });
-  return backup.ok && accounting ? accounting : backup;
+  if (order.status === 'expense') accounting = saveExpense_(order);
+  const backup = writeAppOrder_(sheet, index, order.id, order.status, updatedAt, data);
+  return accounting || backup;
 }
 
 function deleteSharedDraft_(id, date) {
@@ -272,9 +351,9 @@ function deleteSharedDraft_(id, date) {
   const sheet = appOrdersSheet_(true);
   const rows = appOrderRows_(sheet);
   const index = rows.findIndex((row) => String(row[0]) === id);
-  if (rows[index]?.[1] === 'final') return { ok: true, superseded: true };
+  if (closedOrder_(rows[index]?.[1])) return { ok: true, superseded: true };
   const updatedAt = orderTime_(date) || new Date().toISOString();
-  return writeAppOrder_(sheet, index, id, 'deleted', updatedAt, null);
+  return writeAppOrder_(sheet, index, id, 'deleted', updatedAt);
 }
 
 function getSharedOrders_(after) {
@@ -287,7 +366,7 @@ function getSharedOrders_(after) {
   const page = ids.slice(0, ORDER_PAGE_SIZE);
   const orders = page.map((id) => {
     const row = appRows.get(id);
-    if (row?.[1] === 'final') return orderData_(row) || legacySharedOrder_(ss, id, accounting.get(id), headers);
+    if (closedOrder_(row?.[1])) return orderData_(row) || legacySharedOrder_(ss, id, accounting.get(id), headers);
     const oldOrder = accounting.get(id);
     if (oldOrder) return legacySharedOrder_(ss, id, oldOrder, headers);
     if (row?.[1] === 'deleted') return { id, status: 'deleted', updatedAt: orderTime_(row[2]) };

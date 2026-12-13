@@ -36,17 +36,18 @@
     const packs = sumItems(order.packs);
     const supplies = order.supplies.reduce((sum, item) => sum + item.unit, 0);
     const snapp = order.snapp || 0;
-    const commissionRate = order.commissionRate || 0;
-    const holdingRate = order.holdingRate || 0;
-    const manual = order.manualPrice != null;
     const directCost = flowers + packs + supplies + snapp;
+    const expense = order.expense ? (order.expense.amount ?? Math.round(directCost)) : null;
+    const commissionRate = expense == null ? order.commissionRate || 0 : 0;
+    const holdingRate = expense == null ? order.holdingRate || 0 : 0;
+    const manual = expense == null && order.manualPrice != null;
     const holding = Math.round(directCost * holdingRate / 100);
     const preCommission = directCost + holding;
-    const price = savedPrice ?? order.manualPrice ?? roundPrice(
+    const price = expense != null ? 0 : savedPrice ?? order.manualPrice ?? roundPrice(
       preCommission * (1 + order.markup / 100) / (1 - commissionRate / 100), roundTo
     );
     const commission = Math.round(price * commissionRate / 100);
-    const cost = preCommission + commission;
+    const cost = expense ?? (preCommission + commission);
     const profit = price - cost;
 
     return {
@@ -64,6 +65,7 @@
       profit,
       margin: price > 0 ? profit / price : null,
       manual,
+      expense,
       stems: order.flowers.reduce((sum, item) => sum + stemsOf(item), 0),
     };
   }

@@ -2,9 +2,9 @@
 const appOrigin = 'https://mamarezaghafourii-crypto.github.io';
 const googleEndpoint = 'https://script.google.com/macros/s/AKfycbypmdcEXmV7-K6zcQQZ-QjeNreQdXeoDbLGVN6DIH0rhBKgdNKSeNiDIv2uKJi6Lodq/exec';
 const actions = new Set(['ping', 'getPrices', 'savePrices', 'saveOrder', 'saveOrderPricing',
-  'getOrders', 'saveDraftOrder', 'deleteDraftOrder']);
+  'getOrders', 'saveDraftOrder', 'deleteDraftOrder', 'saveExpense']);
 const maxBodyBytes = 256 * 1024;
-const orderWrites = new Set(['saveOrder', 'saveOrderPricing', 'saveDraftOrder', 'deleteDraftOrder']);
+const orderWrites = new Set(['saveOrder', 'saveOrderPricing', 'saveDraftOrder', 'deleteDraftOrder', 'saveExpense']);
 const livePath = '/accounting/events';
 const liveClientPattern = /^[a-zA-Z0-9-]{1,80}$/;
 const encoder = new TextEncoder();
@@ -158,6 +158,9 @@ export default {
     if (path === '/accounting' && !actions.has(data.action)) return json({ ok: false, error: 'invalid-request' }, 400);
     if ((data.action === 'saveOrder' || data.action === 'saveOrderPricing') && data.order?.status !== 'final') {
       return json({ ok: false, error: 'order-not-final' });
+    }
+    if (data.action === 'saveExpense' && data.order?.status !== 'expense') {
+      return json({ ok: false, error: 'invalid-expense' });
     }
     if (data.action === 'saveDraftOrder' && data.order?.status !== 'draft') {
       return json({ ok: false, error: 'invalid-order' });
